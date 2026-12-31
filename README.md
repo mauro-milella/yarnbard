@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/images/logo.svg" width="160" alt="A ball of yarn wearing the feathered cap of a bard"></p>
+<p align="center"><img src="docs/images/logo.svg" width="120" alt="A ball of yarn wearing the feathered cap of a bard"></p>
 
 # Yarnbard
 
@@ -6,23 +6,23 @@ Yarnbard runs the campaign of virtually any tabletop role-playing game, includin
 
 You can start from a blank page, from rules compatible with fifth edition, or from a complete adventure called The Door under Greenhill. The interface is in English and Italian.
 
-## Make things up on the spot
-
-Collect your own sets of words and combine them by clicking. When the group stops a stranger in the street, the random generator gives you a name, a job and something that person wants, and you can turn the result into a sheet.
-
-![The random generator, with the sets of words to combine and a list of passers-by it has just invented](docs/images/generator.png)
-
 ## Write the story
 
 Your notes link to each other, so a name in the summary of a session opens the sheet of that person. Hide a paragraph as a secret, then reveal it to one player or to the whole group when the moment comes.
 
-![The notes of a session, with links to people and places and a secret that only the Game Master can read](docs/images/notes.png)
+<p align="center"><img src="docs/images/notes.png" width="520" alt="The notes of a session, with links to people and places and a secret that only the Game Master can read"></p>
 
 ## Keep track of the world
 
 Places, people, factions and quests each have their own sheet, where you can also add a picture. Every sheet lists the others that mention it, which helps when you have forgotten who lives in the mine.
 
-![The sheet of a mine, with its atmosphere, a danger hidden from the players and the list of sheets that mention it](docs/images/places.png)
+<p align="center"><img src="docs/images/places.png" width="520" alt="The sheet of a mine, with its atmosphere, a danger hidden from the players and the list of sheets that mention it"></p>
+
+## Make things up on the spot
+
+Collect your own sets of words and combine them by clicking. When the group stops a stranger in the street, the random generator gives you a name, a job and something that person wants, and you can turn the result into a sheet.
+
+<p align="center"><img src="docs/images/generator.png" width="520" alt="The random generator, with the sets of words to combine and a list of passers-by it has just invented"></p>
 
 ## Build your own game
 
