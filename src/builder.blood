@@ -1,0 +1,1060 @@
+/// The pages for building: sheet types, actions, rules, worlds, options and the guide.
+namespace yarnbard.views
+
+fn first_few(entries: [str], limit: u64) -> str {
+    let r: Vec<str> = []
+    for x in entries { if r.len() < limit { r.push(x.clone()) } }
+    std.text.join(r, ", ")
+}
+
+/// Whether a formula reads at least one field of the sheet. Formulas made only of dice give a real result even without
+/// sheets.
+fn reads_fields(p: Page, type_key: str, formula: str) -> bool {
+    let i: i64 = p.m.s.type_key(type_key)
+    if i < 0 { return false }
+    for c in p.m.s.types[i.to_u64()].fields { if formula.contains(c.key) { return true } }
+    (formula.contains("value") || formula.contains("valore"))
+}
+
+/// The sheet used to try formulas while building.
+fn example(p: Page, type_key: str) -> yarnbard.model.Entity {
+    for e in p.m.all_entities { if e.type_key == type_key { return e.clone() } }
+    yarnbard.model.Entity { name: "⸢Example⸣", type_key: type_key.clone() }
+}
+
+/// Shows right away what a formula gives, or what is wrong with it. If it needs a target or a linked sheet, an example
+/// one is used.
+fn trial(p: Page, type_key: str, formula: str, value_of: str = "", per: str = "", condition: str = "") -> html.Html {
+    if formula.trim().is_empty() { return html"" }
+    let e = example(p, type_key)
+    let a = yarnbard.formulas.Scope { me: e.clone() }
+    if !value_of.is_empty() { a.locals.push(("value", yarnbard.formulas.value(p.m, e, value_of).val.clone())) }
+    a.locals.push(("roll", yarnbard.formulas.Val { n: 10.0 }))
+    for x in ["target_count", "target_number"] { a.locals.push((x.clone(), yarnbard.formulas.Val { n: 1.0 })) }
+    // A sheet made up for the preview is empty, so the only thing that matters is whether the names exist.
+    let mock: bool = e.path_in_vault.is_empty() && reads_fields(p, type_key, formula)
+    if yarnbard.formulas.reaches(p.m, type_key, formula, "item") {
+        let .Some(d) = yarnbard.play.definition(p.m.s, type_key, per) else {
+            return html"<p
+                class='formula-result broken'>⸢The word item means nothing here, because the action does not repeat for any list of linked sheets.⸣</p>"
+        }
+        let names: Vec<str> = yarnbard.model.linked_names(yarnbard.notes.open_part(e.get_value(per)))
+        if names.len() > 0 && p.m.find(names[0]) is .Some(x) { a.entry = .Some(x) }
+        else if d.toward.is_empty() {
+            return html"<p
+                class='formula-result muted'>⸢The result depends on the linked sheet, so you will only see it during play.⸣</p>"
+        } else { let x = example(p, d.toward); mock = mock || x.path_in_vault.is_empty(); a.entry = .Some(x) }
+    }
+    if !yarnbard.formulas.reaches(p.m, type_key, formula, "target") {
+        return formula_preview(p, a, formula, "⸢With⸣ ${e.name}", mock, condition)
+    }
+    let first: html.Html = html"<p
+        class='formula-result broken'>⸢No template can be the target, because none has the hero or opponent role.⸣</p>"
+    let found: bool = false
+    for role in ["opponent", "hero"] { for t in p.m.s.types {
+        if t.role != role { continue }
+        let b = example(p, t.key)
+        a.target = .Some(b.clone())
+        let r = yarnbard.formulas.roll_formula(p.m, a, formula, 20)
+        let blank: bool = mock || b.path_in_vault.is_empty()
+        let mine = formula_preview(p, a, formula, "⸢With {} against⸱${e.name}⸣ ${b.name}", blank, condition)
+        if r.error.is_empty() || (blank && !r.error.starts_with("⸢I do not know")) { return mine }
+        if !found { first = mine; found = true }
+    } }
+    first
+}
+
+/// The result of a formula under the box where it is typed, or what is wrong with it.
+fn formula_preview(
+    p: Page,
+    a: yarnbard.formulas.Scope,
+    formula: str,
+    who: str,
+    mock: bool,
+    condition: str = ""
+) -> html.Html {
+    // The seed is fixed, so the example does not change at every refresh.
+    let r = yarnbard.formulas.roll_formula(p.m, a, formula, 20)
+    let to_fill_in = html"<p
+        class='formula-result muted'>⸢The formula is well written. You will see the real result once there is a filled-in sheet.⸣</p>"
+    if !r.error.is_empty() {
+        // With an empty sheet, a division by zero or a die without faces is not the author's mistake.
+        if mock && (r.error.contains("divide by zero") || r.error.contains("without faces")) { return to_fill_in }
+        return html"<p class='formula-result broken'>${r.error}</p>"
+    }
+    if mock { return to_fill_in }
+    // A condition is worth 1 or 0, which means nothing to whoever is building.
+    if condition == "when" {
+        return html"<p
+            class='formula-result'>$who ${
+                if r.val.is_true() { "⸢the button is shown.⸣" } else { "⸢the button is not shown.⸣" }
+            }</p>"
+    }
+    if condition == "reduced" {
+        return html"<p
+            class='formula-result'>$who ${
+                if r.val.is_true() { "⸢the effect is halved.⸣" } else { "⸢there is no effect.⸣" }
+            }</p>"
+    }
+    html"<p class='formula-result'>$who ${
+                if r.dice.len() > 0 { "⸢a roll could give⸣" } else { "⸢the result is⸣" }
+            } <b>${
+                r.val.shown_value()
+            }</b>.</p>"
+}
+
+/// An example formula that uses names that really exist in this world.
+fn suggested_formula(p: Page, type_key: str, dice: str) -> str {
+    let has_mod: bool = false
+    for f in p.m.s.functions { if f.name == "mod" { has_mod = true } }
+    if has_mod && yarnbard.play.definition(p.m.s, type_key, "strength") is .Some(_) { return "$dice + mod(strength)" }
+    if has_mod && yarnbard.play.definition(p.m.s, type_key, "forza") is .Some(_) { return "$dice + mod(forza)" }
+    let i: i64 = p.m.s.type_key(type_key)
+    if i >= 0 { for c in p.m.s.types[i.to_u64()].fields { if c.kind == "number" { return "$dice + ${c.key}" } } }
+    "$dice + 2"
+}
+/// The defense of an adversary, if it can be guessed.
+fn defense(p: Page) -> str {
+    for t in p.m.s.types {
+        if t.role == "opponent" {
+            for c in t.fields {
+                if (c.kind == "number" || c.kind == "formula") && (c.key.contains("defense")
+                    || c.key.contains("armor")
+                    || c.key.contains("difesa")
+                    || c.key.contains("armatura")) {
+                    return "⸢target.⸣${c.key}"
+                }
+            }
+        }
+    }
+    "10"
+}
+
+/// What an action does, in one sentence.
+fn summary(p: Page, z: yarnbard.model.Action) -> html.Html {
+    if z.effect.trim().is_empty() { return html"" }
+    if z.over.is_empty() {
+        return html"<p
+            class='notice'>⸢As it is, this action shows its result but changes no sheet. To make it do something, choose the value it should change.⸣</p>"
+    }
+    let name: str = z.over.clone()
+    for t in p.m.s.types {
+        let k: i64 = t.field(z.over)
+        if k >= 0 { name = t.fields[k.to_u64()].name.clone(); if t.role == "opponent" { break } }
+    }
+    name = yarnbard.play.mid_sentence(name)
+    let rolls: bool = !z.roll_expr.trim().is_empty() && !z.comparison.is_empty()
+    let when: str = if !rolls {
+        "⸢Every time it is used⸣"
+    } else if z.target_rolls {
+        "⸢When the target fails the saving throw⸣"
+    } else {
+        "⸢When the roll succeeds⸣"
+    }
+    let whose: str = if z.target == "target" { "⸢of the target⸣" } else { "⸢of whoever acts⸣" }
+    let deed = if z.toward == "adds" {
+        html"⸢{}, this action adds {} to the {} {}.⸱$when⸱<code>${z.effect}</code>⸱<b>$name</b>⸱$whose⸣"
+    } else {
+        html"⸢{}, this action subtracts {} from the {} {}.⸱$when⸱<code>${z.effect}</code>⸱<b>$name</b>⸱$whose⸣"
+    }
+    html"<p class='digest'>$deed${
+            only_if(rolls && !z.reduced.trim().is_empty(), html" ⸢In the other cases the effect may be halved.⸣")
+        }</p>"
+}
+
+fn formula_field(payload: str, name: str, value: str, prompt: str) -> html.Html {
+    html"<label class='field wide'><span>$name</span><textarea rows='1' class='formula one-row' id='c:$payload'
+                data-field='$payload' placeholder='$prompt' autocomplete='off' spellcheck='false'>$value</textarea></label>"
+}
+
+/// The names a formula can use. Tapping one adds it to the open field.
+fn useful_names(p: Page, type_key: str, extra: [str]) -> html.Html {
+    let r: Vec<html.Html> = []
+    for x in extra { r.push(html"<button type='button' data-insert='$x'>$x</button>") }
+    let i: i64 = p.m.s.type_key(type_key)
+    if i >= 0 {
+        for c in p.m.s.types[i.to_u64()].fields {
+            if !yarnbard.model.one_of(["title", "area", "listing"], c.kind) {
+                r.push(html"<button type='button' data-insert='${c.key}' title='${c.name}'>${c.key}</button>")
+            }
+        }
+    }
+    for f in p.m.s.functions {
+        r.push(html"<button type='button' data-insert='${f.name}('
+            title='${f.name}(${std.text.join(f.params, ", ")}) = ${f.formula}'>${f.name}( )</button>")
+    }
+    html"<details class='others' id='names-useful'><summary>⸢Names you can use in formulas⸣</summary><div
+        class='formula-names'>$r</div><p
+        class='muted'>⸢The ready-made functions are min, max, floor, ceil, round, abs, how_many, if(condition, yes, no) and count(5d10, 7). With dice you can write 4d6k3 to keep the highest three, 2d20l1 to keep the lowest, 3d6! to reroll the maximums and 1d(strength) to use a field. A dot reads a linked sheet, as in weapon.damage.⸣</p></details>"
+}
+
+fn types_menu(p: Page, first: str) -> Vec<(str, str)> {
+    let r: Vec<(str, str)> = [("", first.clone())]
+    for t in p.m.s.types { r.push((t.key.clone(), t.plural.clone())) }
+    r
+}
+fn kind_name(g: str) -> (str, str) {
+    for x in yarnbard.commands.FIELD_KINDS { if x.0 == g { return (x.1.clone(), x.3.clone()) } }
+    (g.clone(), "sheet")
+}
+
+/// A part of the right-hand column that can usually be ignored.
+fn fold_aside(id: str, title: str, is_open: bool, inner: html.Html) -> html.Html {
+    if is_open {
+        html"<details class='fold-side' id='$id' open><summary>$title</summary>$inner</details>"
+    } else {
+        html"<details class='fold-side' id='$id'><summary>$title</summary>$inner</details>"
+    }
+}
+
+/// The settings of a field, shown in the right column.
+fn field_inspector(p: Page, key: str) -> html.Html {
+    let type_key: str = p.q_("t")
+    if !p.who.gm() { return html"" }
+    let .Some(d) = yarnbard.play.definition(p.m.s, type_key, key) else {
+        return html"<p>⸢This field no longer exists.⸣</p>"
+    }
+    let base: str = "command=field.field&type=$type_key&field=$key&prop="
+    let g: Vec<(str, str)> = []
+    for x in yarnbard.commands.FIELD_KINDS { g.push((x.0.clone(), x.1.clone())) }
+    let is_numeric: bool = yarnbard.model.one_of(["number", "resource", "formula", "die", "tick", "choice"], d.kind)
+    let own = match d.kind {
+        "number" => html"${
+            formula_field("${base}formula", "⸢Starting value⸣", d.formula, "⸢4d6k3⸣")
+        }${
+            trial(p, type_key, d.formula)
+        }",
+        "resource" => html"${
+                formula_field("${base}formula", "⸢Maximum⸣", d.formula, suggested_formula(p, type_key, "10"))
+            }${trial(p, type_key, d.formula)}<p
+            class='muted'>⸢If you do not set a maximum, the resource works like a counter. In formulas⸣ <code>${d.key}</code> ⸢is the current value and⸣ <code>${d.key}⸢_max⸣</code> ⸢is the maximum.⸣</p>",
+        "formula" => html"${
+                formula_field("${base}formula", "⸢Formula⸣", d.formula, suggested_formula(p, type_key, "10"))
+            }${trial(p, type_key, d.formula)}",
+        "choice" => text_area("${base}choices", "⸢Choices, one per line⸣", std.text.join(d.choices, "\n"), 5),
+        "bond" | "bonds" => choice("${base}toward", "⸢What can be linked⸣", d.toward, types_menu(p, "⸢Any sheet⸣")),
+        "text" | "area" | "listing" | "roll" => field("${base}formula", "⸢Set for the random value⸣", d.formula),
+        _ => html"",
+    }
+    let roll_expr = only_if(
+        is_numeric,
+        fold_aside(
+            "roll-$key",
+            "⸢Dice roll⸣",
+            !d.roll_expr.is_empty(),
+            html"<p
+                class='muted'>⸢If you write a formula, the name of the field becomes a button you can roll. In the formula⸣ <code>⸢value⸣</code> ⸢is the number written in the field.⸣</p>${
+                    formula_field("${base}roll", "⸢Roll formula⸣", d.roll_expr, "⸢1d20 + value⸣")
+                }${
+                    trial(p, type_key, d.roll_expr, key)
+                }${
+                    choice("${base}comparison", "⸢When it succeeds⸣", d.comparison, comparisons())
+                }${
+                    only_if(
+                        d.comparison == ">=" || d.comparison == "<=",
+                        html"${formula_field("${base}threshold", "⸢Number to compare with⸣", d.threshold, "⸢value⸣")}${trial(p, type_key, d.threshold, key)}"
+                    )
+                }"
+        )
+    )
+    html"<div class='head-side'>${icon_svg(kind_name(d.kind).1)}<div><small>${kind_name(d.kind).0}</small><h2>${d.name}</h2></div></div>${field("${base}name", "⸢Name⸣", d.name)}${choice("${base}kind", "⸢What it contains⸣", d.kind, g)}$own${field("${base}section", "⸢Section⸣", d.section)}<div
+        class='switches'>${
+            toggle("${base}highlight&value=${if d.highlighted { "no" } else { "yes" }}", "⸢Highlighted⸣", d.highlighted)
+        }${
+            toggle("${base}secret&value=${if d.secret { "no" } else { "yes" }}", "⸢Only for the Game Master⸣", d.secret)
+        }</div>$roll_expr${only_if(is_numeric, useful_names(p, type_key, ["⸢value⸣"]))}${field("${base}hint", "⸢Explanation for the players⸣", d.hint)}<p
+        class='muted'>⸢In formulas it is called⸣ <code>${d.key}</code>.</p>${
+            confirmed_action(
+                "command=field.remove&type=$type_key&field=$key",
+                "⸢Delete the field⸣",
+                "⸢Delete \"{}\" from this template? The values already written stay in the files.⸱${d.name}⸣",
+                "small"
+            )
+        }"
+}
+
+fn comparisons() -> Vec<(str, str)> {
+    [
+        ("", "⸢Only show the total⸣"),
+        (">=", "⸢The total is at least⸣"),
+        ("<=", "⸢The total is at most⸣"),
+        ("bands", "⸢Use the result bands⸣")
+    ]
+}
+
+/// The settings of an action, shown in the right column.
+fn action_inspector(p: Page, id: str) -> html.Html {
+    let type_key: str = p.q_("t")
+    let i: i64 = p.m.s.type_key(type_key)
+    if i < 0 || !p.who.gm() { return html"<p>⸢This action no longer exists.⸣</p>" }
+    let t = p.m.s.types[i.to_u64()].clone()
+    for z in t.actions {
+        if "${z.id}" != id { continue }
+        let base: str = "command=action.field&type=$type_key&id=$id&prop="
+        let links: Vec<(str, str)> = [("", "⸢No⸣")]
+        let own_notes: Vec<(str, str)> = [("", "⸢Nothing⸣")]
+        for c in t.fields {
+            if c.kind == "bonds" { links.push((c.key.clone(), "⸢For each item in⸣ ${c.name}")) }
+            if c.kind == "resource" || c.kind == "number" { own_notes.push((c.key.clone(), c.name.clone())) }
+        }
+        // A formula can choose the resource by itself, for example by spell level.
+        if !z.cost_field.is_empty() && t.field(z.cost_field) < 0 {
+            own_notes.push((z.cost_field.clone(), "⸢It depends on the linked sheet⸣"))
+        }
+        // The target can be of another type, so the resources of every type that enters the scene are offered.
+        let their_own: Vec<(str, str)> = [("", "⸢Nothing, show the number⸣")]
+        for x in p.m.s.types {
+            if x.role.is_empty() && x.key != type_key { continue }
+            for c in x.fields {
+                if c.kind == "resource" {
+                    let already: bool = false
+                    for y in their_own { if y.0 == c.key { already = true } }
+                    if !already { their_own.push((c.key.clone(), c.name.clone())) }
+                }
+            }
+        }
+        return html"<div class='head-side'>${icon_svg(z.icon)}<div><small>⸢Action⸣</small><h2>${z.name}</h2></div></div>${field("${base}name", "⸢Name⸣", z.name)}${only_if(links.len() > 1, choice("${base}per", "⸢Does it repeat?⸣", z.per, links))}${formula_field("${base}when", "⸢Shown only when⸣", z.when, "⸢always⸣")}${trial(p, type_key, z.when, "", z.per, "when")}<h3>⸢Dice roll⸣</h3>${
+                formula_field("${base}roll", "⸢Formula⸣", z.roll_expr, suggested_formula(p, type_key, "1d20"))
+            }${
+                trial(p, type_key, z.roll_expr, "", z.per)
+            }${
+                choice("${base}comparison", "⸢When it succeeds⸣", z.comparison, comparisons())
+            }${
+                only_if(
+                    !z.comparison.is_empty(),
+                    html"<div class='switches'>${
+                            toggle("${base}roll_target", "⸢It is a saving throw made by the target⸣", z.target_rolls)
+                        }</div>"
+                )
+            }${
+                only_if(
+                    z.comparison == ">=" || z.comparison == "<=",
+                    html"${formula_field("${base}threshold", "⸢Number to compare with⸣", z.threshold, defense(p))}${trial(p, type_key, z.threshold, "", z.per)}"
+                )
+            }${
+                number_field(
+                    "${base}critical",
+                    if z.comparison == "<=" {
+                        "⸢Critical if the total is at most⸣"
+                    } else {
+                        "⸢Critical if the first die shows at least⸣"
+                    },
+                    z.critical
+                )
+            }<p
+            class='muted'>⸢A critical rolls the dice of the effect twice. If you do not want criticals, write zero.⸣</p><h3>⸢Effect⸣</h3>${
+                formula_field("${base}effect", "⸢Formula⸣", z.effect, suggested_formula(p, type_key, "1d6"))
+            }${trial(p, type_key, z.effect, "", z.per)}${
+                only_if(
+                    !z.effect.is_empty(),
+                    html"${choice("${base}on", "⸢Which value changes⸣", z.over, their_own)}${
+                            only_if(
+                                !z.over.is_empty(),
+                                html"${
+                                        choice(
+                                            "${base}toward",
+                                            "⸢What it does⸣",
+                                            z.toward,
+                                            [("subtracts", "⸢Subtracts⸣"), ("adds", "⸢Adds⸣")]
+                                        )
+                                    }${
+                                        choice(
+                                            "${base}target",
+                                            "⸢To whom⸣",
+                                            z.target,
+                                            [("target", "⸢To the target⸣"), ("self", "⸢To whoever acts⸣")]
+                                        )
+                                    }"
+                            )
+                        }${
+                            only_if(
+                                !z.comparison.is_empty() && !z.over.is_empty(),
+                                html"${
+                                        formula_field(
+                                            "${base}reduced",
+                                            if z.target_rolls {
+                                                "⸢Halved if the target saves and⸣"
+                                            } else {
+                                                "⸢Halved if the roll fails and⸣"
+                                            },
+                                            z.reduced,
+                                            "⸢never⸣"
+                                        )
+                                    }${trial(p, type_key, z.reduced, "", z.per, "reduced")}"
+                            )
+                        }${summary(p, z)}"
+                )
+            }${
+                fold_aside(
+                    "cost-$id",
+                    "⸢Cost⸣",
+                    !z.cost_field.is_empty(),
+                    html"${choice("${base}cost_of", "⸢What it uses up⸣", z.cost_field, own_notes)}${
+                            only_if(
+                                !z.cost_field.is_empty(),
+                                html"${formula_field("${base}cost", "⸢How much⸣", z.cost, "3")}${trial(p, type_key, z.cost, "", z.per)}"
+                            )
+                        }"
+                )
+            }${
+                useful_names(p, type_key, ["⸢target.⸣", "⸢item.⸣", "⸢roll⸣", "⸢target_count⸣", "⸢target_number⸣"])
+            }${
+                fold_aside(
+                    "look-$id",
+                    "⸢Drawing and explanation⸣",
+                    false,
+                    html"${text_area("${base}text", "⸢Explanation for the players⸣", z.text, 2)}${icon_picker("$base", "icon", z.icon)}"
+                )
+            }<p>${
+                confirmed_action(
+                    "command=action.remove&type=$type_key&id=$id",
+                    "⸢Delete the action⸣",
+                    "⸢Delete \"{}\"?⸱${z.name}⸣",
+                    "small"
+                )
+            }</p>"
+    }
+    html"<p>⸢This action no longer exists.⸣</p>"
+}
+
+fn icon_picker(base: str, prop: str, now: str) -> html.Html {
+    let r: Vec<html.Html> = []
+    for x in yarnbard.commands.ICONS {
+        r.push(html"<button type='button' class='${if x == now { "here" } else { "" }}' data-command='$base$prop&value=$x'
+
+            aria-label='⸢$x⸣' title='⸢$x⸣'>${icon_svg(x)}</button>")
+    }
+    html"<div class='icons'>$r</div>"
+}
+
+fn advice(p: Page) -> html.Html {
+    if p.q_("t").is_empty() {
+        return html"<h2>⸢How it works⸣</h2><p>⸢A template describes a type of sheet, which means the fields it contains, the values that work themselves out and the actions it can take during play.⸣</p><p>⸢To change one, click it, and the sheets you have already written will update right away.⸣</p>"
+    }
+    if p.q_("s") == "actions" {
+        return html"<h2>⸢The actions⸣</h2><p>⸢Click an action to see its roll, effect and cost here. Below the effect, a sentence sums up what happens when somebody uses it.⸣</p><p>⸢If you want to try it right away, bring a hero and an opponent into the scene and use the button on the sheet.⸣</p>"
+    }
+    if p.q_("s") == "look" {
+        return html"<h2>⸢The role⸣</h2><p>⸢Only sheets with the hero role can be given to a player. Opponents enter the scene in several copies, each with its own health.⸣</p><p>⸢The color and the drawing help you recognize the sheets in the menu and during a fight.⸣</p>"
+    }
+    html"<h2>⸢The fields⸣</h2><p>⸢When you click a field, its settings appear here. To move it, drag it wherever you like, even into another section.⸣</p><p>⸢If you have already created a sheet of this type, the values you see next to the formulas are its own.⸣</p>"
+}
+
+fn piece(p: Page, t: yarnbard.model.SheetType, e: yarnbard.model.Entity, d: yarnbard.model.Field) -> html.Html {
+    let g = kind_name(d.kind)
+    let v = if d.kind == "formula" {
+        show_value(p, e, d)
+    } else if d.kind == "resource" {
+        html"<code>${if d.formula.is_empty() { "counter" } else { "⸢max⸣ ${d.formula}" }}</code>"
+    } else if d.kind == "choice" {
+        html"<small>${first_few(d.choices, 3)}${if d.choices.len() > 3 { " ⸢and {} more⸱${d.choices.len() - 3}⸣" } else { "" }}</small>"
+    } else if d.kind == "number" && !d.formula.is_empty() {
+        html"<code>${d.formula}</code>"
+    } else if !d.toward.is_empty() {
+        html"<small>${type_name(p, d.toward)}</small>"
+    } else {
+        html""
+    }
+    html"<button type='button' class='piece${if p.q_("d") == "field:${d.key}" { " choice" } else { "" }}'
+                id='p-${d.key}' draggable='true' data-kind='${d.kind}' data-drag='${d.key}'
+                data-side='field:${d.key}'>${icon_svg(g.1)}<span><b>${d.name}</b><small>${g.0}</small></span><span
+        class='val'>$v</span>${
+            only_if(!d.roll_expr.is_empty(), html"<i class='badge good'>⸢rollable⸣</i>")
+        }${
+            only_if(d.secret, html"<i class='badge bad'>⸢only you⸣</i>")
+        }</button>"
+}
+fn type_name(p: Page, key: str) -> str {
+    let i: i64 = p.m.s.type_key(key)
+    if i < 0 { "?" } else { p.m.s.types[i.to_u64()].plural.clone() }
+}
+
+fn tab_link(p: Page, t: yarnbard.model.SheetType, s: str, name: str) -> html.Html {
+    html"<a href='/builder?t=${t.key}&s=$s' class='${
+            if p.q_("s") == s { "here" } else { "" }
+        }'>$name</a>"
+}
+
+/// The editor of a sheet type, with its fields, actions and appearance.
+fn template_editor(p: Page, t: yarnbard.model.SheetType) -> html.Html {
+    let type_key: str = t.key.clone()
+    let e = example(p, type_key)
+    let head = html"<p class='crumbs'><a
+        href='/builder'>⸢Build⸣</a></p>${page_head(t.icon, t.plural, html"<p class='subtitle'>${t.descr}</p>")}<div
+        class='tabs'>${
+            tab_link(p, t, "", "⸢Fields⸣")
+        }${
+            tab_link(p, t, "actions", "⸢Actions⸣")
+        }${
+            tab_link(p, t, "look", "⸢Look and role⸣")
+        }</div>"
+    if p.q_("s") == "actions" {
+        let r: Vec<html.Html> = []
+        for z in t.actions {
+            let line: str = if z.roll_expr.is_empty() {
+                z.text.clone()
+            } else {
+                "${z.roll_expr}${
+            if z.comparison == ">=" {
+                " ≥ ${z.threshold}"
+            } else if z.comparison == "<=" {
+                " ≤ ${z.threshold}"
+            } else {
+                ""
+            }
+        }"
+            }
+            r.push(html"<button type='button' class='piece${
+            if p.q_("d") == "action:${z.id}" { " choice" } else { "" }
+        }'
+                data-side='action:${z.id}'>${icon_svg(z.icon)}<span><b>${z.name}</b><small>$line</small></span><span
+                class='val'>${only_if(!z.effect.is_empty(), html"<code>${z.effect}</code>")}</span></button>")
+        }
+        return html"$head<p>⸢Actions are the buttons that appear on the sheet and in the scene, for example to make an attack or cast a spell.⸣</p><div
+            class='pieces'>$r</div><form class='row' data-form='command=action.new&type=$type_key'><label class='field'><span>⸢New action⸣</span><input
+            name='name' required placeholder='⸢Sword strike⸣' autocomplete='off'></label><button
+            class='strong'>⸢Add⸣</button></form>"
+    }
+    if p.q_("s") == "look" {
+        let base: str = "command=type.field&type=$type_key&prop="
+        let colors: Vec<html.Html> = []
+        for c in yarnbard.commands.COLORS {
+            colors.push(html"<button type='button' class='tint $c${if t.color == c { " here" } else { "" }}'
+                data-command='${base}color&value=$c'>⸢$c⸣</button>")
+        }
+        return html"$head<div class='columns'><div>${
+                panel(
+                    "⸢Name⸣",
+                    html"${field("${base}name", "⸢Singular⸣", t.name)}${field("${base}plural", "⸢Plural⸣", t.plural)}${field("${base}descr", "⸢A one-line description⸣", t.descr)}",
+                    t.color,
+                    "quill"
+                )
+            }${
+                panel(
+                    "⸢During play⸣",
+                    html"${
+                            choice(
+                                "${base}role",
+                                "⸢Role in the scene⸣",
+                                t.role,
+                                [
+                                    ("hero", "⸢Hero given to a player⸣"),
+                                    ("opponent", "⸢Opponent in several copies⸣"),
+                                    ("", "⸢No role in the scene⸣")
+                                ]
+                            )
+                        }${
+                            only_if(
+                                !t.role.is_empty(),
+                                html"${
+                                        formula_field(
+                                            "${base}initiative",
+                                            "⸢Initiative⸣",
+                                            t.initiative,
+                                            suggested_formula(p, type_key, "1d20")
+                                        )
+                                    }${trial(p, type_key, t.initiative)}"
+                            )
+                        }",
+                    t.color,
+                    "table"
+                )
+            }</div><div>${
+                panel(
+                    "⸢Drawing and color⸣",
+                    html"${icon_picker(base, "icon", t.icon)}<div class='switches tints'>$colors</div>",
+                    t.color,
+                    t.icon
+                )
+            }<p>${
+                confirmed_action(
+                    "command=type.remove&type=$type_key",
+                    "⸢Delete this template⸣",
+                    "⸢Do you want to delete the template \"{}\"? The sheets already written stay among the Other notes, and if you change your mind you can go back with Undo.⸱${t.name}⸣",
+                    "small"
+                )
+            }</p></div></div>"
+    }
+    let r: Vec<html.Html> = []
+    let section_names = sections(t)
+    for s in section_names {
+        let c: Vec<html.Html> = []
+        let here: bool = false
+        for d in t.fields {
+            if d.section == s { c.push(piece(p, t, e, d)); if p.q_("d") == "field:${d.key}" { here = true } }
+        }
+        let widgets = html"<div class='pieces'>$c</div>"
+        let listing = if c.len() <= TOO_MANY {
+            widgets
+        } else if here {
+            html"<details class='others' data-fold='m:$type_key:$s' open><summary>${c.len()} ⸢fields⸣</summary>$widgets</details>"
+        } else {
+            html"<details class='others' data-fold='m:$type_key:$s'><summary>${c.len()} ⸢fields⸣</summary>$widgets</details>"
+        }
+        r.push(html"<section class='section' data-section='$s'><input class='name-section' id='sec-$s' value='$s'
+            aria-label='⸢Name of the section⸣'
+                data-field='command=section.name&type=$type_key&section=${urlenc(s)}'>$listing</section>")
+    }
+    let families: Vec<html.Html> = []
+    for group in yarnbard.commands.FAMILIES {
+        let g: Vec<html.Html> = []
+        for x in yarnbard.commands.FIELD_KINDS {
+            if group.1.split(" ").contains(x.0) {
+                g.push(if x.0 == "number" {
+                    html"<label><input type='radio' name='kind' value='${x.0}' checked><span>${icon_svg(x.3)}<b>${x.1}</b>${x.2}</span></label>"
+                } else {
+                    html"<label><input type='radio' name='kind' value='${x.0}'><span>${icon_svg(x.3)}<b>${x.1}</b>${x.2}</span></label>"
+                })
+            }
+        }
+        families.push(html"<div><h3>${group.0}</h3>$g</div>")
+    }
+    let packs: Vec<html.Html> = []
+    for x in yarnbard.commands.PACKS {
+        packs.push(html"<button type='button' class='card' data-command='command=field.pack&type=$type_key&which=${x.0}'><small>⸢Ready-made group⸣</small><strong>${x.1}</strong>${icon_svg(x.3)}<span>${x.2}</span></button>")
+    }
+    let latest: str = if section_names.len() == 0 { "⸢Sheet⸣" } else { section_names[section_names.len() - 1].clone() }
+    let new_value = html"<form class='form' data-form='command=field.new&type=$type_key'><div
+        class='families'>$families</div><div class='row'><label class='field'><span>⸢Name⸣</span><input name='name'
+        required placeholder='⸢Courage⸣' autocomplete='off'></label><label class='field'><span>⸢Section⸣</span><input
+        name='section' value='$latest' autocomplete='off'></label><button
+        class='strong'>⸢Add the field⸣</button></div></form>"
+    html"$head<div id='canvas' data-type='$type_key'>$r</div>${
+            only_if(
+                r.len() == 0,
+                html"<p
+                    class='notice'>⸢The template is still empty, so add a field or start from one of the ready-made groups.⸣</p>"
+            )
+        }${
+            folded_card(
+                "new-field",
+                "⸢New field⸣",
+                new_value,
+                t.color,
+                "create",
+                "⸢A number, a text, a choice or a value that works itself out.⸣"
+            )
+        }${
+            folded_card(
+                "groups-ready",
+                "⸢Ready-made groups⸣",
+                html"<div class='cards ${t.color}'>$packs</div>",
+                t.color,
+                "backpack",
+                "⸢Many fields at once, for example the six classic abilities.⸣"
+            )
+        }"
+}
+
+/// The "Build" page. Without `t` in the address it lists the sheet types.
+pub fn builder_page(p: Page) -> html.Html {
+    if !p.who.gm() { return html"<h1>⸢Build⸣</h1><p>⸢This page belongs to the Game Master.⸣</p>" }
+    let i: i64 = p.m.s.type_key(p.q_("t"))
+    if i >= 0 { return template_editor(p, p.m.s.types[i.to_u64()]) }
+    let r: Vec<html.Html> = []
+    let like: Vec<(str, str)> = [("", "⸢From scratch⸣")]
+    for t in p.m.s.types {
+        like.push((t.key.clone(), "⸢From the fields of⸣ ${t.plural}"))
+        let role: str = match t.role { "hero" => "⸢Hero⸣", "opponent" => "⸢Opponent⸣", _ => "⸢Sheet⸣" }
+        let sheets: i64 = 0
+        for e in p.m.all_entities { if e.type_key == t.key { sheets += 1 } }
+        let stays: str = if sheets == 0 {
+            "⸢There are no sheets of this type yet.⸣"
+        } else if sheets == 1 {
+            "⸢The sheet already written stays among the Other notes.⸣"
+        } else {
+            "⸢The {} sheets already written stay among the Other notes.⸱${sheets}⸣"
+        }
+        r.push(html"<div class='world'><a class='card ${t.color}' href='/builder?t=${t.key}' draggable='true'
+                data-drag-type='${t.key}'><small>$role</small><strong>${t.plural}</strong>${
+                icon_svg(t.icon)
+            }<span>${t.descr}</span><div
+            class='digits'><i><b>${
+                t.fields.len()
+            }</b> ${
+                if t.fields.len() == 1 { "⸢field⸣" } else { "⸢fields⸣" }
+            }</i><i><b>${
+                t.actions.len()
+            }</b> ${
+                if t.actions.len() == 1 { "⸢action⸣" } else { "⸢actions⸣" }
+            }</i></div></a>${
+                confirmed_action(
+                    "command=type.remove&type=${t.key}",
+                    "⸢Delete⸣",
+                    "⸢Do you want to delete the template \"{}\"? {} If you change your mind you can go back with Undo.⸱${t.name}⸱${stays}⸣",
+                    "small"
+                )
+            }</div>")
+    }
+    let new_value = html"<form class='form' data-form='command=type.new'><div class='row'><label class='field'><span>⸢Singular⸣</span><input
+        name='name' required placeholder='⸢Starship⸣' autocomplete='off'></label><label class='field'><span>⸢Plural⸣</span><input
+        name='plural' required placeholder='⸢Starships⸣' autocomplete='off'></label></div><h3>⸢What role does it have in the game?⸣</h3>${
+            card_list(
+                "role",
+                [
+                    ("hero", "⸢Hero⸣", "⸢It stands for a single character, which you can give to a player.⸣"),
+                    ("opponent", "⸢Opponent⸣", "⸢It can enter the scene in several copies, each with its own health.⸣"),
+                    (
+                        "other",
+                        "⸢Sheet⸣",
+                        "⸢It suits everything you look up during play, such as places, items and factions.⸣"
+                    )
+                ],
+                true
+            )
+        }<div class='row'>${dropdown("how", "⸢Where to start from⸣", like)}<button
+        class='strong'>⸢Create the template⸣</button></div></form>"
+    let functions: Vec<html.Html> = []
+    for f in p.m.s.functions {
+        functions.push(html"<li class='rule-row'><code>${f.name}(${std.text.join(f.params, ", ")}) = ${f.formula}</code> ${
+                confirmed_action(
+                    "command=function.remove&id=${f.id}",
+                    "⸢Delete⸣",
+                    "⸢Delete {}? The formulas that use it will stop working.⸱${f.name}⸣",
+                    "small"
+                )
+            }</li>")
+    }
+    let outcome_bands: Vec<html.Html> = []
+    for f in p.m.s.outcome_bands {
+        outcome_bands.push(html"<li class='rule-row ${f.tone}'><span><b>${if f.from <= -1000 { "⸢Less⸣" } else { "⸢From⸣ ${f.from}" }}</b> ${f.name}</span>${action("command=band.remove&id=${f.id}", "⸢Delete⸣", "small")}</li>")
+    }
+    let rules = html"<div class='columns'><div>${
+            folded_card(
+                "functions",
+                "⸢Functions⸣",
+                html"<p
+                    class='muted'>⸢If you often use the same calculation, you can give it a name and use it in every formula.⸣</p><ul
+                    class='simple'>$functions</ul><form class='row' data-form='command=function.new'><label
+                    class='field wide'><span>⸢New function⸣</span><input class='formula' name='text' required
+                    placeholder='⸢mod(x) = floor((x - 10) / 2)⸣' autocomplete='off'></label><button>⸢Add⸣</button></form>",
+                "ochre",
+                "rule",
+                "⸢Calculations with a name, to use in every formula.⸣"
+            )
+        }${
+            folded_card(
+                "dice-table",
+                "⸢Dice on the table⸣",
+                field("command=system.field&prop=dice", "⸢Separated by a space⸣", std.text.join(p.m.s.dice, " ")),
+                "red",
+                "trials",
+                "⸢The buttons for quick rolls during the game.⸣"
+            )
+        }</div><div>${
+            folded_card(
+                "bands",
+                "⸢Result bands⸣",
+                html"<p
+                    class='muted'>⸢They are useful in systems where the total of the dice tells you how things went, for example when 10 or more is a success and 7 to 9 is a success at a price.⸣</p><ul
+                    class='simple log'>$outcome_bands</ul><form data-form='command=band.new'><div class='row'><label
+                    class='field n'><span>⸢From⸣</span><input type='number' name='from' required></label><label
+                    class='field'><span>⸢What happens⸣</span><input name='name' required
+                    placeholder='⸢Success at a price⸣' autocomplete='off'></label></div><div
+                    class='row fine'>${dropdown("tone", "⸢Color⸣", [("", "⸢Neutral⸣"), ("good", "⸢Green⸣"), ("bad", "⸢Red⸣")])}<span
+                    class='space'></span><button>⸢Add⸣</button></div></form>",
+                "blue",
+                "star",
+                "⸢What happens depending on the total of the dice.⸣"
+            )
+        }</div></div>"
+    html"${
+            page_head(
+                "create",
+                "⸢Build⸣",
+                html"<p
+                    class='subtitle'>⸢Here you decide how your game is made. Click a template to change it, or delete it if you do not need it.⸣</p>"
+            )
+        }<div class='cards'>$r</div>${
+            folded_card(
+                "new-type",
+                if r.len() == 0 { "⸢Your first template⸣" } else { "⸢New template⸣" },
+                new_value,
+                "green",
+                "create",
+                "⸢For characters, monsters, starships or anything else your game needs.⸣"
+            )
+        }<h2>⸢Rules shared by all sheets⸣</h2>$rules"
+}
+
+// ---------------------------------------------------------------- worlds, options, guide
+
+/// The invitation to the guided tour. Its buttons are handled by static/tour.js, which knows where the tour was left.
+fn tour() -> html.Html {
+    panel(
+        "⸢Is this your first time using the app?⸣",
+        html"<div class='invite-tutorial'><p>⸢A guided tour takes you through the real pages and shows you what to click each time. You will start from a ready-made system, build the character of a fantasy adventure and take them into their first fight.⸣</p><div
+            class='row'><button type='button' class='strong' data-tour='go' id='tour-go'>⸢Start the tour⸣</button><button
+            type='button' data-tour='restart' id='tour-restart'
+
+            hidden>⸢Start again from the beginning⸣</button></div></div>",
+        "red",
+        "rule"
+    )
+}
+
+/// The "My worlds" page, which is also the first one shown when the app starts.
+pub fn worlds(p: Page) -> html.Html {
+    if !p.who.gm() { return html"<h1>⸢My worlds⸣</h1><p>⸢This page belongs to the Game Master.⸣</p>" }
+    let r: Vec<html.Html> = []
+    // The last world used comes first, because people usually pick up from there.
+    let at_startup: bool = p.open_world.is_empty() && p.worlds.len() > 0
+    let order: Vec<str> = []
+    if at_startup { for n in p.worlds { if n == p.last { order.push(n.clone()) } } }
+    for n in p.worlds { if !at_startup || n != p.last { order.push(n.clone()) } }
+    for n in order {
+        r.push(html"<div class='world'><button type='button'
+                class='card green${if n == p.open_world || (at_startup && n == p.last) { " choice" } else { "" }}'
+            data-command='command=world.open&world=${urlenc(n)}'><small>${
+                if n == p.open_world {
+                    "⸢Open now⸣"
+                } else if at_startup && n == p.last {
+                    "⸢Continue from here⸣"
+                } else {
+                    "⸢Open⸣"
+                }
+            }</small><strong>$n</strong>${icon_svg("world")}</button><button type='button' class='small'
+                data-delete='$n' aria-label='⸢Delete the world⸣ $n'>⸢Delete⸣</button></div>")
+    }
+    let o: Vec<html.Html> = []
+    let mine_m: Vec<html.Html> = []
+    let presets: Vec<str> = []
+    for x in p.suggestions { if x.id.starts_with("preset:") { presets.push(x.id.clone()) } }
+    for i in 0..p.suggestions.len() {
+        let x = p.suggestions[i].clone()
+        let inner = html"<span><b>${x.name}</b>${x.descr}<em>${x.example}</em></span>"
+        if x.id.starts_with("world:") {
+            mine_m.push(html"<label class='target'><input type='radio' name='from' value='${x.id}'><span>${x.name}</span></label>")
+            continue
+        }
+        o.push(if i == 0 {
+            html"<label><input type='radio' name='from' value='${x.id}' checked>$inner</label>"
+        } else {
+            html"<label><input type='radio' name='from' value='${x.id}'>$inner</label>"
+        })
+    }
+    let new_value = html"<form data-form='command=world.new'><h3>⸢Which system do you start from?⸣</h3><p
+        class='muted'>⸢A system is the set of rules and sheets you play with. The one you choose is only a starting point, and you can change everything in Build.⸣</p><div
+        class='cards-choice'>$o</div>${
+            only_if(
+                mine_m.len() > 0,
+                html"<fieldset class='targets'><legend>⸢Or copy one of the worlds you already have:⸣</legend><div>$mine_m</div></fieldset>"
+            )
+        }${
+            only_if(
+                mine_m.len() > 0,
+                html"<fieldset class='bare' data-if='from=!${std.text.join(presets, ",")}'><h3>⸢What do you want to copy?⸣</h3>${
+                        card_list(
+                            "full",
+                            [
+                                (
+                                    "yes",
+                                    "⸢Everything⸣",
+                                    "⸢The new world will also have the characters, the monsters, the places and the other sheets.⸣"
+                                ),
+                                (
+                                    "no",
+                                    "⸢Only the rules⸣",
+                                    "⸢The new world will have the templates and the rules, while you write the sheets.⸣"
+                                )
+                            ]
+                        )
+                    }</fieldset>"
+            )
+        }<h3>⸢What is it called?⸣</h3><div class='row'><label class='field large'><span>⸢Name of the world⸣</span><input
+        name='name' required autocomplete='off' placeholder='⸢The Glass Lands⸣'></label><button
+        class='strong'>⸢Create the world⸣</button></div></form>"
+    html"${
+            page_head(
+                "world",
+                if at_startup {
+                    "⸢Which world do you want to open?⸣"
+                } else if r.len() == 0 {
+                    "⸢Create your first world⸣"
+                } else {
+                    "⸢My worlds⸣"
+                },
+                if r.len() == 0 {
+                    html"<p
+                        class='subtitle'>⸢A world contains the rules, the characters and the places of one of your games. Create one below, or start with the guided tour.⸣</p>"
+                } else if at_startup {
+                    html"<p class='subtitle'>⸢Go back to one of your worlds, or create a new one below.⸣</p>"
+                } else {
+                    html"<p class='subtitle'>⸢Every world is a folder that you can also open with Obsidian.⸣</p>"
+                }
+            )
+        }${only_if(r.len() > 0, html"<div class='cards'>$r</div>")}${tour()}${
+            folded_card(
+                "new-world",
+                "⸢New world⸣",
+                new_value,
+                "ochre",
+                "create",
+                "⸢Choose a ready-made system or a blank page, and give it a name.⸣"
+            )
+        }${languages(p)}"
+}
+
+/// The language switch. Its texts are not translated, so anyone can find their own.
+fn languages(p: Page) -> html.Html {
+    html"<div class='switches languages'><button type='button' data-language='it' lang='it'
+                class='${if p.lang == "en" { "" } else { "here" }}'
+        aria-pressed='${if p.lang == "en" { "false" } else { "true" }}'>Italiano</button><button type='button'
+                data-language='en' lang='en' class='${if p.lang == "en" { "here" } else { "" }}'
+        aria-pressed='${if p.lang == "en" { "true" } else { "false" }}'>English</button></div>"
+}
+
+fn look(p: Page) -> html.Html {
+    panel(
+        "⸢Appearance⸣",
+        html"<div class='look'><div class='switches themes'><button type='button' data-theme='light'>⸢Light⸣</button><button
+            type='button' data-theme='dark'>⸢Dark⸣</button></div></div>",
+        "purple",
+        "quill"
+    )
+}
+
+fn invite_link(p: Page, token: str) -> html.Html {
+    let u: str = "http://${p.host}/enter?t=$token${if p.lang == "it" { "&l=it" } else { "" }}"
+    html"<input class='invite' readonly value='$u' aria-label='⸢Link⸣'><button type='button'
+                data-copy='$u'>⸢Copy⸣</button>"
+}
+
+/// The language and the theme of this browser.
+pub fn options_page(p: Page) -> html.Html {
+    html"${
+            page_head(
+                "options",
+                "⸢Options⸣",
+                html"<p class='subtitle'>⸢These choices apply to every world, but only in this browser.⸣</p>"
+            )
+        }<div class='columns'>${panel("Language · Lingua", languages(p), "blue", "book")}${look(p)}</div>"
+}
+
+/// The page of the open world, with the players and their links, its name, the shared screen and the folder.
+pub fn world_page(p: Page) -> html.Html {
+    let heroes: Vec<(str, str)> = [("", "⸢No sheet⸣")]
+    for e in p.notes { if type_of(p, e).role == "hero" { heroes.push((e.path_in_vault.clone(), e.name.clone())) } }
+    let role: bool = false
+    for t in p.m.s.types { if t.role == "hero" { role = true } }
+    let missing = only_if(
+        !role,
+        html"<p
+            class='notice'>⸢No template has the hero role, so there is no sheet to give to the players yet. You can create one in⸣ <a
+            href='/builder'>⸢Build⸣</a>⸢, or open a template you already have and change its role in \"Look and role\".⸣</p>"
+    )
+    let g: Vec<html.Html> = []
+    for x in p.g.players {
+        g.push(html"<li><div class='leader'><b>${x.name}</b>${
+                confirmed_action(
+                    "command=player.regenerate&id=${x.id}",
+                    "⸢Change link⸣",
+                    "⸢The current link of {} will stop working. Is that all right?⸱${x.name}⸣",
+                    "small"
+                )
+            }${
+                confirmed_action(
+                    "command=player.remove&id=${x.id}",
+                    "⸢Remove⸣",
+                    "⸢Remove {}? Their sheet stays.⸱${x.name}⸣",
+                    "small"
+                )
+            }</div><div class='row'>${
+                invite_link(p, x.token)
+            }</div><label class='field n with-menu'><span>⸢Sheet⸣</span>${
+                menu(
+                    "id='c:command=player.sheet&amp;id=${x.id}' data-field='command=player.sheet&amp;id=${x.id}'",
+                    heroes,
+                    x.sheet
+                )
+            }</label></li>")
+    }
+    let local_only = only_if(
+        p.host.starts_with("localhost") || p.host.starts_with("127."),
+        html"<p
+            class='notice'>⸢You opened the app with the localhost address, so these links only work on your computer. To invite the players, open it again with the network address written in the terminal and copy the links from there.⸣</p>"
+    )
+    html"${
+            page_head(
+                "bonds",
+                "⸢Players and world⸣",
+                html"<p class='subtitle'>⸢Here you invite the players and change what concerns this world only.⸣</p>"
+            )
+        }<div class='columns'><div>${
+            panel(
+                "⸢Players⸣",
+                html"$local_only$missing<ul class='players'>$g</ul><form class='row' data-form='command=player.new'><label
+                    class='field'><span>⸢New player⸣</span><input name='name' required autocomplete='off'></label><button>⸢Add⸣</button></form>",
+                "green",
+                "group"
+            )
+        }</div><div>${
+            folded_card(
+                "system",
+                "⸢Game system⸣",
+                html"${field("command=system.field&prop=name", "⸢Name shown at the top⸣", p.m.s.name)}${text_area("command=system.field&prop=descr", "⸢Description⸣", p.m.s.descr, 3)}<p><a
+                    href='/builder'>⸢Change templates and rules⸣</a></p>${
+                        only_if(
+                            !p.m.s.credits.is_empty(),
+                            html"<h3>⸢Credits⸣</h3><p class='muted'>${p.m.s.credits}</p>"
+                        )
+                    }",
+                "ochre",
+                "rule",
+                "⸢The name, the description and the credits.⸣"
+            )
+        }${
+            folded_card(
+                "screen-shared",
+                "⸢Shared screen⸣",
+                html"<p>⸢With this link you can show the table on a TV or on another screen, and nobody can change anything from there.⸣</p><div
+                    class='row'>${invite_link(p, p.g.screen_token)}</div>",
+                "blue",
+                "table",
+                "⸢To show the table on a TV.⸣"
+            )
+        }${
+            folded_card(
+                "data",
+                "⸢Data⸣",
+                html"<p>⸢The world is in this folder, which is also an Obsidian vault.⸣</p><p><code>${p.vault}</code></p><p>⸢To make a backup, just copy the folder. The rules and the templates are in the file⸣ <code>⸢system.json⸣</code>⸢, which you can pass on to another Game Master.⸣</p><p><a
+                    class='button' href='/export'>⸢Download the templates⸣</a></p>",
+                "blue",
+                "compendium",
+                "⸢Where the world is and how to make a copy of it.⸣"
+            )
+        }</div></div>"
+}
+
+/// The guide, split into chapters. Each chapter starts with "## icon | Title".
+pub fn guide(p: Page) -> html.Html {
+    let r: Vec<html.Html> = []
+    let n: i64 = 0
+    for piece in "\n${p.guide}".split("\n## ") {
+        let a: u64 = piece.find_from("\n", 0) ?? piece.len()
+        let head: str = piece[0..a].clone()
+        let parts: Vec<str> = head.split(" | ")
+        if parts.len() < 2 { continue }
+        n += 1
+        r.push(folded_card(
+            "guide-$n",
+            parts[1],
+            html"<div class='prose'>${markdown(piece[a..piece.len()])}</div>",
+            "ochre",
+            parts[0]
+        ))
+    }
+    html"${
+            page_head(
+                "rule",
+                "⸢Guide⸣",
+                html"<p class='subtitle'>${
+                        if p.who.gm() {
+                            "⸢How to build a game and run a session.⸣"
+                        } else {
+                            "⸢How to use the app during a game.⸣"
+                        }
+                    }</p>"
+            )
+        }${only_if(p.who.gm(), tour())}<div class='manual'>$r</div>"
+}

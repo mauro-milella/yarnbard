@@ -1,0 +1,20 @@
+namespace yarnbard.language
+
+test "a marked text is translated with its arguments" {
+    let w: Map<str, str> = Map.new()
+    w.insert("loses {} {}", "perde {2} {1}")
+    w.insert("Success", "Riuscito")
+    w.insert("The \"gold\"", "L'oro")
+    assert render("Anna ⸢loses {} {}⸱7⸱Points⸣!", w, false) == "Anna perde Points 7!"
+    assert render("Anna ⸢loses {} {}⸱7⸱⸢Success⸣⸣!", w, false) == "Anna perde Riuscito 7!"
+    assert render("⸢success⸣", w, false) == "riuscito"
+    assert render("<b>⸢The &quot;gold&quot;⸣</b>", w, true) == "<b>L&#39;oro</b>"
+    assert render("⸢2.5⸣", w, false) == "2,5"
+}
+
+test "English only loses the marks" {
+    assert render("Anna ⸢loses {} {}⸱7⸱Points⸣!", Map.new(), true) == "Anna loses 7 Points!"
+    assert render("⸢halfway", Map.new(), true) == "halfway"
+}
+
+test "a person cannot write our marks" { assert without_marks("⸢x⸱y⸣") == "[x|y]" }

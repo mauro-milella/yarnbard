@@ -1,0 +1,178 @@
+namespace yarnbard.formulas
+
+fn sample_world() -> yarnbard.model.World {
+    let hero = yarnbard.model.SheetType { key: "hero", fields: [
+        yarnbard.model.Field {
+            key: "strength"
+        }, yarnbard.model.Field {
+            key: "vigore",
+            kind: "die"
+        }, yarnbard.model.Field {
+            key: "class",
+            kind: "text"
+        },
+        yarnbard.model.Field {
+            key: "pf",
+            kind: "resource",
+            formula: "10 + mod(strength)"
+        }, yarnbard.model.Field {
+            key: "weapon",
+            kind: "bond"
+        }, yarnbard.model.Field {
+            key: "backpack",
+            kind: "bonds"
+        },
+        yarnbard.model.Field {
+            key: "ca",
+            kind: "formula",
+            formula: "10 + weapon.bonus"
+        }, yarnbard.model.Field {
+            key: "tour",
+            kind: "formula",
+            formula: "tour + 1"
+        },
+    ] }
+    let what = yarnbard.model.SheetType {
+        key: "weapon",
+        fields: [
+            yarnbard.model.Field { key: "damage", kind: "roll" },
+            yarnbard.model.Field { key: "bonus" },
+            yarnbard.model.Field { key: "weight" }
+        ]
+    }
+    yarnbard.model.world(yarnbard.model.GameSystem {
+        types: [hero, what],
+        functions: [yarnbard.model.Function { name: "mod", params: ["x"], formula: "floor((x - 10) / 2)" }]
+    }, [
+        yarnbard.model.Entity {
+            name: "Ada",
+            path_in_vault: "Ada.md",
+            type_key: "hero",
+            values: [
+                ("strength", "7"),
+                ("vigore", "8"),
+                ("class", "Mage"),
+                ("weapon", "[[Axe]]"),
+                ("backpack", "[[Axe]]\n[[Rope]]")
+            ]
+        },
+        yarnbard.model.Entity {
+            name: "Axe",
+            path_in_vault: "Axe.md",
+            type_key: "weapon",
+            values: [("damage", "1d8 + bonus"), ("bonus", "2"), ("weight", "1.5")]
+        },
+        yarnbard.model.Entity { name: "Rope", path_in_vault: "Rope.md", type_key: "weapon", values: [("weight", "2")] },
+    ])
+}
+fn ada(m: yarnbard.model.World) -> Scope { Scope { me: m.find("Ada") ?? yarnbard.model.Entity {} } }
+fn is_truthy(formula: str) -> str {
+    let m = sample_world()
+    let c = evaluate(m, ada(m), formula)
+    if c.error.is_empty() { c.val.show_value() } else { "! ${yarnbard.language.render(c.error, Map.new(), false)}" }
+}
+
+test "numbers, precedence and fields" {
+    for x in [("2 + 3 * 4", "14"), ("(2 + 3) * 4", "20"), ("-3 + 1", "-2"), ("7 / 2", "3.5"), ("floor(7 / 2)", "3"), ("floor(-3 / 2)", "-2"), ("1.25 + 1", "2.25"),
+        ("mod(strength)", "-2"), ("mod(18)", "4"), ("pf", "8"), ("pf_max", "8"), ("ca", "12"), ("weapon.bonus", "2"), ("backpack.weight", "3.5"), ("backpack", "2"), (
+            "target_x",
+            "! I do not know \"target_x\". Maybe you meant \"target\"."
+        ),
+        ("if(class = 'mage', 5, 1)", "5"), (
+            "if(strength > 5 and strength < 8, 1, 0)",
+            "1"
+        ), ("max(1, strength, 3)", "7"), ("name", "Ada")] {
+        assert "${x.0} -> ${is_truthy(x.0)}" == "${x.0} -> ${x.1}"
+    }
+}
+
+test "errors explain themselves and never block" {
+    for x in [
+        "strenght",
+        "2 +",
+        "(2",
+        "tour",
+        "1 / 0",
+        "mod(1, 2)",
+        "if(1)",
+        "2 2",
+        "$",
+        "target.ca",
+        "item.damage",
+        "1d6",
+        "((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((1"
+    ] {
+        assert "$x ${is_truthy(x)}".contains(" !")
+    }
+    assert is_truthy("strenght").contains("\"strength\"")
+}
+
+test "dice stay within limits and can be kept, counted and rerolled" {
+    let m = sample_world()
+    let seen_ones: Vec<bool> = [false, false, false, false, false, false]
+    for i in 0..400u64 {
+        let a = roll_formula(m, ada(m), "4d6t3", i * 77)
+        assert a.error.is_empty()
+            && a.val.n >= 3.0
+            && a.val.n <= 18.0
+            && a.dice.len() == 1
+            && a.dice[0].values.len() == 4
+        for v in a.dice[0].values { seen_ones[(v - 1).to_u64()] = true }
+        let b = roll_formula(m, ada(m), "1d(vigore) + weapon.damage", i)
+        assert b.val.n >= 4.0 && b.val.n <= 18.0 && b.dice.len() == 2
+        let c = roll_formula(m, ada(m), "count(5d10, 7)", i)
+        assert c.val.n >= 0.0 && c.val.n <= 5.0
+        let d = roll_formula(m, ada(m), "2d20b1", i)
+        let x: i64 = d.dice[0].values[0]
+        let y: i64 = d.dice[0].values[1]
+        assert d.val.whole() == (if x < y { x } else { y })
+        let f = roll_formula(m, ada(m), "4dF", i)
+        assert f.val.n >= -4.0 && f.val.n <= 4.0
+        assert roll_formula(m, ada(m), "2d6!", i).dice[0].values.len() >= 2
+        assert roll_formula(m, ada(m), "2d6 + 3", i, true).dice[0].values.len() == 4
+    }
+    for v in seen_ones { assert v }
+    assert !roll_formula(m, ada(m), "999d6", 1).error.is_empty() && !roll_formula(m, ada(m), "1d0", 1).error.is_empty()
+    assert roll_formula(m, ada(m), "2d6", 5).val.n == roll_formula(m, ada(m), "2d6", 5).val.n
+}
+
+test "keys come from names" {
+    for x in [
+        ("Hit points", "hit_points"),
+        ("Agility", "agility"),
+        ("  C.A. ", "c_a"),
+        ("d20", "c_d20"),
+        ("Name", "c_name"),
+        ("!!", "field"),
+        ("3 actions", "c_3_actions")
+    ] {
+        assert key_from(x.0) == x.1
+    }
+}
+
+test "signs copied from a book, decimals and words" {
+    for x in [
+        ("2 × 3", "6"),
+        ("9 ÷ 2", "4.5"),
+        ("5 − 7", "-2"),
+        ("5 – 7", "-2"),
+        ("if(strength ≥ 7, 1, 0)", "1"),
+        ("if(class = 'Mage', 1, 0)", "1"),
+        ("1 or 0 and 0", "1"),
+        ("0.5 + 1", "1.5")
+    ] {
+        assert "${x.0} -> ${is_truthy(x.0)}" == "${x.0} -> ${x.1}"
+    }
+    // Nothing a person can type may stop the program.
+    for x in ["2 €", "€", "è + 1", "1d6 🎲", "2 ×", "strength€", "0,5"] {
+        assert "$x -> ${is_truthy(x)}".contains("-> ! ")
+    }
+    let _opened: str = is_truthy("'×")
+    assert is_truthy("0,5").contains("dot")
+}
+
+test "a link is followed only from fields that hold links" {
+    let m = sample_world()
+    m.all_entities[0].put("class", "[[Axe]]")
+    assert !evaluate(m, Scope { me: m.all_entities[0].clone() }, "class.bonus").error.is_empty()
+}

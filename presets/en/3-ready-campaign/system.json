@@ -1,0 +1,1545 @@
+{
+  "name": "The Door under Greenhill",
+  "preset": "Ready-made campaign",
+  "descr": "An adventure for three or four evenings that you can play right away. It has three heroes, a village full of people with something to hide, a mine to explore and a fight that has already begun. It uses the rules compatible with fifth edition, and you can change anything.",
+  "example": "The miners of Greenhill cannot go back to work, and every night somebody knocks behind a door on the third level.",
+  "dice": [
+    "1d4",
+    "1d6",
+    "1d8",
+    "1d10",
+    "1d12",
+    "1d20",
+    "1d100"
+  ],
+  "credits": "This work includes material taken from the System Reference Document 5.1 (\"SRD 5.1\") by Wizards of the Coast LLC and available at https://dnd.wizards.com/resources/systems-reference-document. The SRD 5.1 is licensed under the Creative Commons Attribution 4.0 International License available at https://creativecommons.org/licenses/by/4.0/legalcode.\n\nThe rules have been summarized and are compatible with fifth edition. The settings, the characters, the creatures and the spells were written for this program.",
+  "functions": [
+    {
+      "id": 110,
+      "name": "mod",
+      "params": [
+        "x"
+      ],
+      "formula": "floor((x - 10) / 2)"
+    }
+  ],
+  "outcome_bands": [],
+  "types": [
+    {
+      "key": "character",
+      "name": "Character",
+      "plural": "Characters",
+      "icon": "group",
+      "color": "green",
+      "descr": "The sheets of the heroes, to give to the players.",
+      "role": "hero",
+      "initiative": "1d20 + mod(dexterity)",
+      "fields": [
+        {
+          "key": "class",
+          "name": "Class",
+          "kind": "choice",
+          "choices": [
+            "Fighter",
+            "Hunter",
+            "Wanderer",
+            "Scholar",
+            "Healer",
+            "Storyteller"
+          ],
+          "highlighted": true,
+          "section": "Identity"
+        },
+        {
+          "key": "level",
+          "name": "Level",
+          "kind": "number",
+          "formula": "1",
+          "highlighted": true,
+          "section": "Identity"
+        },
+        {
+          "key": "people",
+          "name": "People",
+          "kind": "choice",
+          "choices": [
+            "Hill folk",
+            "Mine folk",
+            "Forest folk",
+            "Coast folk"
+          ],
+          "section": "Identity"
+        },
+        {
+          "key": "past",
+          "name": "Past",
+          "kind": "text",
+          "section": "Identity"
+        },
+        {
+          "key": "inspiration",
+          "name": "Inspiration",
+          "kind": "tick",
+          "section": "Identity"
+        },
+        {
+          "key": "strength",
+          "name": "Strength",
+          "kind": "number",
+          "formula": "4d6k3",
+          "roll_expr": "1d20 + mod(value)",
+          "hint": "Click the name for an ability check",
+          "section": "Abilities"
+        },
+        {
+          "key": "dexterity",
+          "name": "Dexterity",
+          "kind": "number",
+          "formula": "4d6k3",
+          "roll_expr": "1d20 + mod(value)",
+          "hint": "Click the name for an ability check",
+          "section": "Abilities"
+        },
+        {
+          "key": "constitution",
+          "name": "Constitution",
+          "kind": "number",
+          "formula": "4d6k3",
+          "roll_expr": "1d20 + mod(value)",
+          "hint": "Click the name for an ability check",
+          "section": "Abilities"
+        },
+        {
+          "key": "intelligence",
+          "name": "Intelligence",
+          "kind": "number",
+          "formula": "4d6k3",
+          "roll_expr": "1d20 + mod(value)",
+          "hint": "Click the name for an ability check",
+          "section": "Abilities"
+        },
+        {
+          "key": "wisdom",
+          "name": "Wisdom",
+          "kind": "number",
+          "formula": "4d6k3",
+          "roll_expr": "1d20 + mod(value)",
+          "hint": "Click the name for an ability check",
+          "section": "Abilities"
+        },
+        {
+          "key": "charisma",
+          "name": "Charisma",
+          "kind": "number",
+          "formula": "4d6k3",
+          "roll_expr": "1d20 + mod(value)",
+          "hint": "Click the name for an ability check",
+          "section": "Abilities"
+        },
+        {
+          "key": "hit_points",
+          "name": "Hit points",
+          "kind": "resource",
+          "formula": "maximum_hp",
+          "highlighted": true,
+          "section": "In combat"
+        },
+        {
+          "key": "maximum_hp",
+          "name": "Maximum HP",
+          "kind": "number",
+          "formula": "hit_die + mod(constitution) + (level - 1) * (hit_die / 2 + 1 + mod(constitution))",
+          "section": "In combat"
+        },
+        {
+          "key": "hit_die",
+          "name": "Hit die",
+          "kind": "formula",
+          "formula": "if(class = 'Scholar', 6, if(class = 'Fighter' or class = 'Hunter', 10, 8))",
+          "hint": "It depends on the class",
+          "section": "In combat"
+        },
+        {
+          "key": "armor_class",
+          "name": "Armor class",
+          "kind": "number",
+          "formula": "10 + mod(dexterity)",
+          "highlighted": true,
+          "section": "In combat"
+        },
+        {
+          "key": "proficiency",
+          "name": "Proficiency",
+          "kind": "formula",
+          "formula": "1 + ceil(level / 4)",
+          "section": "In combat"
+        },
+        {
+          "key": "initiative",
+          "name": "Initiative",
+          "kind": "formula",
+          "formula": "mod(dexterity)",
+          "roll_expr": "1d20 + value",
+          "section": "In combat"
+        },
+        {
+          "key": "speed_in_feet",
+          "name": "Speed in feet",
+          "kind": "number",
+          "formula": "30",
+          "section": "In combat"
+        },
+        {
+          "key": "save_strength",
+          "name": "Strength save",
+          "kind": "choice",
+          "choices": [
+            "Proficient"
+          ],
+          "roll_expr": "1d20 + mod(strength) + if(value = 'Proficient', proficiency, 0) + if(value = 'Expertise', proficiency * 2, 0)",
+          "section": "Saving throws"
+        },
+        {
+          "key": "save_dexterity",
+          "name": "Dexterity save",
+          "kind": "choice",
+          "choices": [
+            "Proficient"
+          ],
+          "roll_expr": "1d20 + mod(dexterity) + if(value = 'Proficient', proficiency, 0) + if(value = 'Expertise', proficiency * 2, 0)",
+          "section": "Saving throws"
+        },
+        {
+          "key": "save_constitution",
+          "name": "Constitution save",
+          "kind": "choice",
+          "choices": [
+            "Proficient"
+          ],
+          "roll_expr": "1d20 + mod(constitution) + if(value = 'Proficient', proficiency, 0) + if(value = 'Expertise', proficiency * 2, 0)",
+          "section": "Saving throws"
+        },
+        {
+          "key": "save_intelligence",
+          "name": "Intelligence save",
+          "kind": "choice",
+          "choices": [
+            "Proficient"
+          ],
+          "roll_expr": "1d20 + mod(intelligence) + if(value = 'Proficient', proficiency, 0) + if(value = 'Expertise', proficiency * 2, 0)",
+          "section": "Saving throws"
+        },
+        {
+          "key": "save_wisdom",
+          "name": "Wisdom save",
+          "kind": "choice",
+          "choices": [
+            "Proficient"
+          ],
+          "roll_expr": "1d20 + mod(wisdom) + if(value = 'Proficient', proficiency, 0) + if(value = 'Expertise', proficiency * 2, 0)",
+          "section": "Saving throws"
+        },
+        {
+          "key": "save_charisma",
+          "name": "Charisma save",
+          "kind": "choice",
+          "choices": [
+            "Proficient"
+          ],
+          "roll_expr": "1d20 + mod(charisma) + if(value = 'Proficient', proficiency, 0) + if(value = 'Expertise', proficiency * 2, 0)",
+          "section": "Saving throws"
+        },
+        {
+          "key": "acrobatics",
+          "name": "Acrobatics",
+          "kind": "choice",
+          "choices": [
+            "Proficient",
+            "Expertise"
+          ],
+          "roll_expr": "1d20 + mod(dexterity) + if(value = 'Proficient', proficiency, 0) + if(value = 'Expertise', proficiency * 2, 0)",
+          "hint": "Dexterity",
+          "section": "Skills"
+        },
+        {
+          "key": "animal_handling",
+          "name": "Animal handling",
+          "kind": "choice",
+          "choices": [
+            "Proficient",
+            "Expertise"
+          ],
+          "roll_expr": "1d20 + mod(wisdom) + if(value = 'Proficient', proficiency, 0) + if(value = 'Expertise', proficiency * 2, 0)",
+          "hint": "Wisdom",
+          "section": "Skills"
+        },
+        {
+          "key": "arcana",
+          "name": "Arcana",
+          "kind": "choice",
+          "choices": [
+            "Proficient",
+            "Expertise"
+          ],
+          "roll_expr": "1d20 + mod(intelligence) + if(value = 'Proficient', proficiency, 0) + if(value = 'Expertise', proficiency * 2, 0)",
+          "hint": "Intelligence",
+          "section": "Skills"
+        },
+        {
+          "key": "athletics",
+          "name": "Athletics",
+          "kind": "choice",
+          "choices": [
+            "Proficient",
+            "Expertise"
+          ],
+          "roll_expr": "1d20 + mod(strength) + if(value = 'Proficient', proficiency, 0) + if(value = 'Expertise', proficiency * 2, 0)",
+          "hint": "Strength",
+          "section": "Skills"
+        },
+        {
+          "key": "deception",
+          "name": "Deception",
+          "kind": "choice",
+          "choices": [
+            "Proficient",
+            "Expertise"
+          ],
+          "roll_expr": "1d20 + mod(charisma) + if(value = 'Proficient', proficiency, 0) + if(value = 'Expertise', proficiency * 2, 0)",
+          "hint": "Charisma",
+          "section": "Skills"
+        },
+        {
+          "key": "history",
+          "name": "History",
+          "kind": "choice",
+          "choices": [
+            "Proficient",
+            "Expertise"
+          ],
+          "roll_expr": "1d20 + mod(intelligence) + if(value = 'Proficient', proficiency, 0) + if(value = 'Expertise', proficiency * 2, 0)",
+          "hint": "Intelligence",
+          "section": "Skills"
+        },
+        {
+          "key": "insight",
+          "name": "Insight",
+          "kind": "choice",
+          "choices": [
+            "Proficient",
+            "Expertise"
+          ],
+          "roll_expr": "1d20 + mod(wisdom) + if(value = 'Proficient', proficiency, 0) + if(value = 'Expertise', proficiency * 2, 0)",
+          "hint": "Wisdom",
+          "section": "Skills"
+        },
+        {
+          "key": "intimidation",
+          "name": "Intimidation",
+          "kind": "choice",
+          "choices": [
+            "Proficient",
+            "Expertise"
+          ],
+          "roll_expr": "1d20 + mod(charisma) + if(value = 'Proficient', proficiency, 0) + if(value = 'Expertise', proficiency * 2, 0)",
+          "hint": "Charisma",
+          "section": "Skills"
+        },
+        {
+          "key": "investigation",
+          "name": "Investigation",
+          "kind": "choice",
+          "choices": [
+            "Proficient",
+            "Expertise"
+          ],
+          "roll_expr": "1d20 + mod(intelligence) + if(value = 'Proficient', proficiency, 0) + if(value = 'Expertise', proficiency * 2, 0)",
+          "hint": "Intelligence",
+          "section": "Skills"
+        },
+        {
+          "key": "medicine",
+          "name": "Medicine",
+          "kind": "choice",
+          "choices": [
+            "Proficient",
+            "Expertise"
+          ],
+          "roll_expr": "1d20 + mod(wisdom) + if(value = 'Proficient', proficiency, 0) + if(value = 'Expertise', proficiency * 2, 0)",
+          "hint": "Wisdom",
+          "section": "Skills"
+        },
+        {
+          "key": "nature",
+          "name": "Nature",
+          "kind": "choice",
+          "choices": [
+            "Proficient",
+            "Expertise"
+          ],
+          "roll_expr": "1d20 + mod(intelligence) + if(value = 'Proficient', proficiency, 0) + if(value = 'Expertise', proficiency * 2, 0)",
+          "hint": "Intelligence",
+          "section": "Skills"
+        },
+        {
+          "key": "perception",
+          "name": "Perception",
+          "kind": "choice",
+          "choices": [
+            "Proficient",
+            "Expertise"
+          ],
+          "roll_expr": "1d20 + mod(wisdom) + if(value = 'Proficient', proficiency, 0) + if(value = 'Expertise', proficiency * 2, 0)",
+          "hint": "Wisdom",
+          "section": "Skills"
+        },
+        {
+          "key": "performance",
+          "name": "Performance",
+          "kind": "choice",
+          "choices": [
+            "Proficient",
+            "Expertise"
+          ],
+          "roll_expr": "1d20 + mod(charisma) + if(value = 'Proficient', proficiency, 0) + if(value = 'Expertise', proficiency * 2, 0)",
+          "hint": "Charisma",
+          "section": "Skills"
+        },
+        {
+          "key": "persuasion",
+          "name": "Persuasion",
+          "kind": "choice",
+          "choices": [
+            "Proficient",
+            "Expertise"
+          ],
+          "roll_expr": "1d20 + mod(charisma) + if(value = 'Proficient', proficiency, 0) + if(value = 'Expertise', proficiency * 2, 0)",
+          "hint": "Charisma",
+          "section": "Skills"
+        },
+        {
+          "key": "religion",
+          "name": "Religion",
+          "kind": "choice",
+          "choices": [
+            "Proficient",
+            "Expertise"
+          ],
+          "roll_expr": "1d20 + mod(intelligence) + if(value = 'Proficient', proficiency, 0) + if(value = 'Expertise', proficiency * 2, 0)",
+          "hint": "Intelligence",
+          "section": "Skills"
+        },
+        {
+          "key": "sleight_of_hand",
+          "name": "Sleight of hand",
+          "kind": "choice",
+          "choices": [
+            "Proficient",
+            "Expertise"
+          ],
+          "roll_expr": "1d20 + mod(dexterity) + if(value = 'Proficient', proficiency, 0) + if(value = 'Expertise', proficiency * 2, 0)",
+          "hint": "Dexterity",
+          "section": "Skills"
+        },
+        {
+          "key": "stealth",
+          "name": "Stealth",
+          "kind": "choice",
+          "choices": [
+            "Proficient",
+            "Expertise"
+          ],
+          "roll_expr": "1d20 + mod(dexterity) + if(value = 'Proficient', proficiency, 0) + if(value = 'Expertise', proficiency * 2, 0)",
+          "hint": "Dexterity",
+          "section": "Skills"
+        },
+        {
+          "key": "survival",
+          "name": "Survival",
+          "kind": "choice",
+          "choices": [
+            "Proficient",
+            "Expertise"
+          ],
+          "roll_expr": "1d20 + mod(wisdom) + if(value = 'Proficient', proficiency, 0) + if(value = 'Expertise', proficiency * 2, 0)",
+          "hint": "Wisdom",
+          "section": "Skills"
+        },
+        {
+          "key": "weapons",
+          "name": "Weapons",
+          "kind": "bonds",
+          "toward": "weapon",
+          "section": "Equipment"
+        },
+        {
+          "key": "backpack",
+          "name": "Backpack",
+          "kind": "bonds",
+          "toward": "item",
+          "section": "Equipment"
+        },
+        {
+          "key": "gold_pieces",
+          "name": "Gold pieces",
+          "kind": "number",
+          "formula": "3d6",
+          "section": "Equipment"
+        },
+        {
+          "key": "spellcasting_ability",
+          "name": "Spellcasting ability",
+          "kind": "choice",
+          "choices": [
+            "Intelligence",
+            "Wisdom",
+            "Charisma"
+          ],
+          "section": "Magic"
+        },
+        {
+          "key": "spell_modifier",
+          "name": "Spell modifier",
+          "kind": "formula",
+          "formula": "mod(if(spellcasting_ability = 'Intelligence', intelligence, if(spellcasting_ability = 'Wisdom', wisdom, charisma)))",
+          "section": "Magic"
+        },
+        {
+          "key": "spell_save_dc",
+          "name": "Spell save DC",
+          "kind": "formula",
+          "formula": "8 + proficiency + spell_modifier",
+          "section": "Magic"
+        },
+        {
+          "key": "first_level_slots_per_day",
+          "name": "First level slots per day",
+          "kind": "number",
+          "section": "Magic"
+        },
+        {
+          "key": "second_level_slots_per_day",
+          "name": "Second level slots per day",
+          "kind": "number",
+          "section": "Magic"
+        },
+        {
+          "key": "third_level_slots_per_day",
+          "name": "Third level slots per day",
+          "kind": "number",
+          "section": "Magic"
+        },
+        {
+          "key": "spells",
+          "name": "Spells",
+          "kind": "bonds",
+          "toward": "spell",
+          "section": "Magic"
+        },
+        {
+          "key": "first_level_slots",
+          "name": "First level slots",
+          "kind": "resource",
+          "formula": "first_level_slots_per_day",
+          "section": "Magic"
+        },
+        {
+          "key": "second_level_slots",
+          "name": "Second level slots",
+          "kind": "resource",
+          "formula": "second_level_slots_per_day",
+          "section": "Magic"
+        },
+        {
+          "key": "third_level_slots",
+          "name": "Third level slots",
+          "kind": "resource",
+          "formula": "third_level_slots_per_day",
+          "section": "Magic"
+        },
+        {
+          "key": "traits_and_bonds",
+          "name": "Traits and bonds",
+          "kind": "area",
+          "section": "Story"
+        },
+        {
+          "key": "special_abilities",
+          "name": "Special abilities",
+          "kind": "area",
+          "section": "Story"
+        },
+        {
+          "key": "languages",
+          "name": "Languages",
+          "kind": "listing",
+          "section": "Story"
+        },
+        {
+          "key": "secret",
+          "name": "Secret",
+          "kind": "area",
+          "secret": true,
+          "section": "Story"
+        }
+      ],
+      "actions": [
+        {
+          "id": 102,
+          "name": "Attack",
+          "icon": "sword",
+          "per": "weapons",
+          "roll_expr": "1d20 + proficiency + mod(if(item.finesse, max(strength, dexterity), if(item.ranged, dexterity, strength)))",
+          "comparison": ">=",
+          "threshold": "target.armor_class",
+          "critical": 20,
+          "effect": "item.damage + mod(if(item.finesse, max(strength, dexterity), if(item.ranged, dexterity, strength)))",
+          "over": "hit_points"
+        },
+        {
+          "id": 103,
+          "name": "Cast with a spell attack",
+          "icon": "magic",
+          "per": "spells",
+          "when": "item.how_it_hits = 'Spell attack'",
+          "roll_expr": "1d20 + proficiency + spell_modifier",
+          "comparison": ">=",
+          "threshold": "target.armor_class",
+          "critical": 20,
+          "effect": "item.dice",
+          "over": "hit_points",
+          "cost_field": "if(item.level = 1, 'first_level_slots', if(item.level = 2, 'second_level_slots', if(item.level = 3, 'third_level_slots', 'higher_level_slots')))",
+          "cost": "min(item.level, 1)"
+        },
+        {
+          "id": 104,
+          "name": "Cast with a saving throw",
+          "icon": "star",
+          "per": "spells",
+          "when": "item.how_it_hits = 'Saving throw'",
+          "roll_expr": "1d20 + if(item.saving_throw = 'Strength', mod(target.strength) + if(target.save_strength = 'Proficient', target.proficiency, 0), if(item.saving_throw = 'Dexterity', mod(target.dexterity) + if(target.save_dexterity = 'Proficient', target.proficiency, 0), if(item.saving_throw = 'Constitution', mod(target.constitution) + if(target.save_constitution = 'Proficient', target.proficiency, 0), if(item.saving_throw = 'Intelligence', mod(target.intelligence) + if(target.save_intelligence = 'Proficient', target.proficiency, 0), if(item.saving_throw = 'Wisdom', mod(target.wisdom) + if(target.save_wisdom = 'Proficient', target.proficiency, 0), if(item.saving_throw = 'Charisma', mod(target.charisma) + if(target.save_charisma = 'Proficient', target.proficiency, 0), 0))))))",
+          "comparison": ">=",
+          "threshold": "spell_save_dc",
+          "target_rolls": true,
+          "effect": "item.dice",
+          "reduced": "item.half_on_a_save",
+          "over": "hit_points",
+          "cost_field": "if(item.level = 1, 'first_level_slots', if(item.level = 2, 'second_level_slots', if(item.level = 3, 'third_level_slots', 'higher_level_slots')))",
+          "cost": "min(item.level, 1)",
+          "text": "The target rolls the saving throw, and takes the damage if it does not reach the difficulty class."
+        },
+        {
+          "id": 105,
+          "name": "Cast without a roll",
+          "icon": "star",
+          "per": "spells",
+          "when": "item.how_it_hits = 'Always hits'",
+          "effect": "item.dice * if(item.hits_to_split > 0, floor((item.hits_to_split + target_count - target_number) / target_count), 1)",
+          "over": "hit_points",
+          "cost_field": "if(item.level = 1, 'first_level_slots', if(item.level = 2, 'second_level_slots', if(item.level = 3, 'third_level_slots', 'higher_level_slots')))",
+          "cost": "min(item.level, 1)"
+        },
+        {
+          "id": 106,
+          "name": "Heal with",
+          "icon": "potion",
+          "per": "spells",
+          "when": "item.how_it_hits = 'Healing'",
+          "effect": "item.dice + spell_modifier",
+          "over": "hit_points",
+          "toward": "adds",
+          "cost_field": "if(item.level = 1, 'first_level_slots', if(item.level = 2, 'second_level_slots', if(item.level = 3, 'third_level_slots', 'higher_level_slots')))",
+          "cost": "min(item.level, 1)"
+        },
+        {
+          "id": 107,
+          "name": "Catch your breath",
+          "icon": "clock",
+          "effect": "1d(hit_die) + mod(constitution)",
+          "over": "hit_points",
+          "toward": "adds",
+          "target": "self",
+          "text": "During a short rest, spend a hit die to regain hit points."
+        }
+      ]
+    },
+    {
+      "key": "monster",
+      "name": "Monster",
+      "plural": "Monsters",
+      "icon": "monster",
+      "color": "red",
+      "descr": "The creatures to fight, which can enter the scene in several copies.",
+      "role": "opponent",
+      "initiative": "1d20 + mod(dexterity)",
+      "fields": [
+        {
+          "key": "creature_type",
+          "name": "Creature type",
+          "kind": "choice",
+          "choices": [
+            "Animal",
+            "Person",
+            "Built creature",
+            "Spirit",
+            "Plant",
+            "Huge being"
+          ],
+          "highlighted": true,
+          "section": "Creature"
+        },
+        {
+          "key": "danger",
+          "name": "Danger",
+          "kind": "text",
+          "highlighted": true,
+          "section": "Creature"
+        },
+        {
+          "key": "speed_in_feet",
+          "name": "Speed in feet",
+          "kind": "number",
+          "formula": "30",
+          "section": "Creature"
+        },
+        {
+          "key": "hit_points",
+          "name": "Hit points",
+          "kind": "resource",
+          "formula": "maximum_hp",
+          "highlighted": true,
+          "section": "Combat"
+        },
+        {
+          "key": "maximum_hp",
+          "name": "Maximum HP",
+          "kind": "number",
+          "formula": "10",
+          "section": "Combat"
+        },
+        {
+          "key": "armor_class",
+          "name": "Armor class",
+          "kind": "number",
+          "formula": "12",
+          "highlighted": true,
+          "section": "Combat"
+        },
+        {
+          "key": "attack",
+          "name": "Attack",
+          "kind": "text",
+          "formula": "Monster attacks",
+          "section": "Combat"
+        },
+        {
+          "key": "attack_bonus",
+          "name": "Attack bonus",
+          "kind": "number",
+          "formula": "4",
+          "section": "Combat"
+        },
+        {
+          "key": "damage",
+          "name": "Damage",
+          "kind": "roll",
+          "formula": "Monster damage",
+          "section": "Combat"
+        },
+        {
+          "key": "second_attack",
+          "name": "Second attack",
+          "kind": "text",
+          "section": "Combat"
+        },
+        {
+          "key": "second_attack_bonus",
+          "name": "Second attack bonus",
+          "kind": "number",
+          "section": "Combat"
+        },
+        {
+          "key": "second_attack_damage",
+          "name": "Second attack damage",
+          "kind": "roll",
+          "section": "Combat"
+        },
+        {
+          "key": "proficiency",
+          "name": "Proficiency",
+          "kind": "number",
+          "formula": "2",
+          "section": "Combat"
+        },
+        {
+          "key": "strength",
+          "name": "Strength",
+          "kind": "number",
+          "formula": "10",
+          "roll_expr": "1d20 + mod(value)",
+          "section": "Abilities"
+        },
+        {
+          "key": "dexterity",
+          "name": "Dexterity",
+          "kind": "number",
+          "formula": "10",
+          "roll_expr": "1d20 + mod(value)",
+          "section": "Abilities"
+        },
+        {
+          "key": "constitution",
+          "name": "Constitution",
+          "kind": "number",
+          "formula": "10",
+          "roll_expr": "1d20 + mod(value)",
+          "section": "Abilities"
+        },
+        {
+          "key": "intelligence",
+          "name": "Intelligence",
+          "kind": "number",
+          "formula": "10",
+          "roll_expr": "1d20 + mod(value)",
+          "section": "Abilities"
+        },
+        {
+          "key": "wisdom",
+          "name": "Wisdom",
+          "kind": "number",
+          "formula": "10",
+          "roll_expr": "1d20 + mod(value)",
+          "section": "Abilities"
+        },
+        {
+          "key": "charisma",
+          "name": "Charisma",
+          "kind": "number",
+          "formula": "10",
+          "roll_expr": "1d20 + mod(value)",
+          "section": "Abilities"
+        },
+        {
+          "key": "save_strength",
+          "name": "Strength save",
+          "kind": "choice",
+          "choices": [
+            "Proficient"
+          ],
+          "roll_expr": "1d20 + mod(strength) + if(value = 'Proficient', proficiency, 0) + if(value = 'Expertise', proficiency * 2, 0)",
+          "section": "Saving throws"
+        },
+        {
+          "key": "save_dexterity",
+          "name": "Dexterity save",
+          "kind": "choice",
+          "choices": [
+            "Proficient"
+          ],
+          "roll_expr": "1d20 + mod(dexterity) + if(value = 'Proficient', proficiency, 0) + if(value = 'Expertise', proficiency * 2, 0)",
+          "section": "Saving throws"
+        },
+        {
+          "key": "save_constitution",
+          "name": "Constitution save",
+          "kind": "choice",
+          "choices": [
+            "Proficient"
+          ],
+          "roll_expr": "1d20 + mod(constitution) + if(value = 'Proficient', proficiency, 0) + if(value = 'Expertise', proficiency * 2, 0)",
+          "section": "Saving throws"
+        },
+        {
+          "key": "save_intelligence",
+          "name": "Intelligence save",
+          "kind": "choice",
+          "choices": [
+            "Proficient"
+          ],
+          "roll_expr": "1d20 + mod(intelligence) + if(value = 'Proficient', proficiency, 0) + if(value = 'Expertise', proficiency * 2, 0)",
+          "section": "Saving throws"
+        },
+        {
+          "key": "save_wisdom",
+          "name": "Wisdom save",
+          "kind": "choice",
+          "choices": [
+            "Proficient"
+          ],
+          "roll_expr": "1d20 + mod(wisdom) + if(value = 'Proficient', proficiency, 0) + if(value = 'Expertise', proficiency * 2, 0)",
+          "section": "Saving throws"
+        },
+        {
+          "key": "save_charisma",
+          "name": "Charisma save",
+          "kind": "choice",
+          "choices": [
+            "Proficient"
+          ],
+          "roll_expr": "1d20 + mod(charisma) + if(value = 'Proficient', proficiency, 0) + if(value = 'Expertise', proficiency * 2, 0)",
+          "section": "Saving throws"
+        },
+        {
+          "key": "special_traits",
+          "name": "Special traits",
+          "kind": "area",
+          "section": "Traits"
+        },
+        {
+          "key": "weakness",
+          "name": "Weakness",
+          "kind": "area",
+          "secret": true,
+          "section": "Traits"
+        }
+      ],
+      "actions": [
+        {
+          "id": 108,
+          "name": "Attack",
+          "icon": "swords",
+          "roll_expr": "1d20 + attack_bonus",
+          "comparison": ">=",
+          "threshold": "target.armor_class",
+          "critical": 20,
+          "effect": "damage",
+          "over": "hit_points"
+        },
+        {
+          "id": 109,
+          "name": "Second attack",
+          "icon": "sword",
+          "when": "second_attack != ''",
+          "roll_expr": "1d20 + second_attack_bonus",
+          "comparison": ">=",
+          "threshold": "target.armor_class",
+          "critical": 20,
+          "effect": "second_attack_damage",
+          "over": "hit_points"
+        }
+      ]
+    },
+    {
+      "key": "weapon",
+      "name": "Weapon",
+      "plural": "Weapons",
+      "icon": "sword",
+      "color": "ochre",
+      "descr": "Weapons with their damage, to link to whoever uses them.",
+      "role": "",
+      "initiative": "",
+      "fields": [
+        {
+          "key": "damage",
+          "name": "Damage",
+          "kind": "roll",
+          "highlighted": true,
+          "section": "Weapon"
+        },
+        {
+          "key": "damage_type",
+          "name": "Damage type",
+          "kind": "choice",
+          "choices": [
+            "Bludgeoning",
+            "Piercing",
+            "Slashing",
+            "Fire",
+            "Cold",
+            "Lightning",
+            "Radiant"
+          ],
+          "highlighted": true,
+          "section": "Weapon"
+        },
+        {
+          "key": "finesse",
+          "name": "Finesse",
+          "kind": "tick",
+          "hint": "Dexterity can be used instead of Strength",
+          "section": "Weapon"
+        },
+        {
+          "key": "ranged",
+          "name": "Ranged",
+          "kind": "tick",
+          "section": "Weapon"
+        },
+        {
+          "key": "weight_in_pounds",
+          "name": "Weight in pounds",
+          "kind": "number",
+          "section": "Weapon"
+        },
+        {
+          "key": "cost_in_gold_pieces",
+          "name": "Cost in gold pieces",
+          "kind": "number",
+          "section": "Weapon"
+        }
+      ],
+      "actions": []
+    },
+    {
+      "key": "spell",
+      "name": "Spell",
+      "plural": "Spells",
+      "icon": "magic",
+      "color": "purple",
+      "descr": "Spells, to link to whoever knows them.",
+      "role": "",
+      "initiative": "",
+      "fields": [
+        {
+          "key": "level",
+          "name": "Level",
+          "kind": "number",
+          "highlighted": true,
+          "hint": "Zero for those that can always be cast",
+          "section": "Spell"
+        },
+        {
+          "key": "origin",
+          "name": "Origin",
+          "kind": "choice",
+          "choices": [
+            "Fire",
+            "Light",
+            "Iron",
+            "Roots",
+            "Dream",
+            "Wind"
+          ],
+          "section": "Spell"
+        },
+        {
+          "key": "how_it_hits",
+          "name": "How it hits",
+          "kind": "choice",
+          "choices": [
+            "Spell attack",
+            "Saving throw",
+            "Always hits",
+            "Healing"
+          ],
+          "highlighted": true,
+          "section": "Spell"
+        },
+        {
+          "key": "saving_throw",
+          "name": "Saving throw",
+          "kind": "choice",
+          "choices": [
+            "Strength",
+            "Dexterity",
+            "Constitution",
+            "Intelligence",
+            "Wisdom",
+            "Charisma"
+          ],
+          "section": "Spell"
+        },
+        {
+          "key": "dice",
+          "name": "Dice",
+          "kind": "roll",
+          "highlighted": true,
+          "section": "Spell"
+        },
+        {
+          "key": "hits_to_split",
+          "name": "Hits to split",
+          "kind": "number",
+          "hint": "For spells such as Needle swarm, which share their hits among the targets. The dice are those of a single hit.",
+          "section": "Spell"
+        },
+        {
+          "key": "half_on_a_save",
+          "name": "Half on a save",
+          "kind": "tick",
+          "hint": "Whoever succeeds on the saving throw takes half the damage",
+          "section": "Spell"
+        },
+        {
+          "key": "range",
+          "name": "Range",
+          "kind": "text",
+          "section": "Spell"
+        },
+        {
+          "key": "duration",
+          "name": "Duration",
+          "kind": "text",
+          "section": "Spell"
+        }
+      ],
+      "actions": []
+    },
+    {
+      "key": "item",
+      "name": "Item",
+      "plural": "Items",
+      "icon": "backpack",
+      "color": "ochre",
+      "descr": "The equipment and the treasures found along the way.",
+      "role": "",
+      "initiative": "",
+      "fields": [
+        {
+          "key": "rarity",
+          "name": "Rarity",
+          "kind": "choice",
+          "choices": [
+            "Common",
+            "Uncommon",
+            "Rare",
+            "Very rare",
+            "Legendary"
+          ],
+          "highlighted": true,
+          "section": "Item"
+        },
+        {
+          "key": "weight_in_pounds",
+          "name": "Weight in pounds",
+          "kind": "number",
+          "section": "Item"
+        },
+        {
+          "key": "cost_in_gold_pieces",
+          "name": "Cost in gold pieces",
+          "kind": "number",
+          "section": "Item"
+        },
+        {
+          "key": "hidden_power",
+          "name": "Hidden power",
+          "kind": "area",
+          "secret": true,
+          "section": "Item"
+        }
+      ],
+      "actions": []
+    },
+    {
+      "key": "npc",
+      "name": "Non-player character",
+      "plural": "Non-player characters",
+      "icon": "person",
+      "color": "blue",
+      "descr": "The people the group meets, from allies to rivals.",
+      "role": "",
+      "initiative": "",
+      "fields": [
+        {
+          "key": "role",
+          "name": "Role",
+          "kind": "text",
+          "highlighted": true,
+          "formula": "Jobs",
+          "section": "Who they are"
+        },
+        {
+          "key": "found_in",
+          "name": "Found in",
+          "kind": "bond",
+          "toward": "place",
+          "section": "Who they are"
+        },
+        {
+          "key": "what_they_want",
+          "name": "What they want",
+          "kind": "text",
+          "section": "Who they are"
+        },
+        {
+          "key": "manner",
+          "name": "Manner",
+          "kind": "text",
+          "formula": "Manners",
+          "section": "Who they are"
+        },
+        {
+          "key": "what_they_hide",
+          "name": "What they hide",
+          "kind": "area",
+          "secret": true,
+          "section": "Who they are"
+        }
+      ],
+      "actions": []
+    },
+    {
+      "key": "faction",
+      "name": "Faction",
+      "plural": "Factions",
+      "icon": "compendium",
+      "color": "blue",
+      "descr": "Guilds, orders, cults and noble houses with their goals.",
+      "role": "",
+      "initiative": "",
+      "fields": [
+        {
+          "key": "purpose",
+          "name": "Purpose",
+          "kind": "text",
+          "highlighted": true,
+          "section": "Faction"
+        },
+        {
+          "key": "influence",
+          "name": "Influence",
+          "kind": "choice",
+          "choices": [
+            "Hidden",
+            "Local",
+            "Regional",
+            "The whole kingdom"
+          ],
+          "highlighted": true,
+          "section": "Faction"
+        },
+        {
+          "key": "method",
+          "name": "Method",
+          "kind": "text",
+          "section": "Faction"
+        },
+        {
+          "key": "led_by",
+          "name": "Led by",
+          "kind": "bond",
+          "toward": "npc",
+          "section": "Faction"
+        },
+        {
+          "key": "headquarters",
+          "name": "Headquarters",
+          "kind": "bond",
+          "toward": "place",
+          "section": "Faction"
+        },
+        {
+          "key": "allies",
+          "name": "Allies",
+          "kind": "bonds",
+          "toward": "faction",
+          "section": "Faction"
+        },
+        {
+          "key": "secret_plan",
+          "name": "Secret plan",
+          "kind": "area",
+          "secret": true,
+          "section": "Faction"
+        }
+      ],
+      "actions": []
+    },
+    {
+      "key": "place",
+      "name": "Place",
+      "plural": "Places",
+      "icon": "maps",
+      "color": "green",
+      "descr": "Cities, ruins, single rooms or whole planets to visit.",
+      "role": "",
+      "initiative": "",
+      "fields": [
+        {
+          "key": "atmosphere",
+          "name": "Atmosphere",
+          "kind": "text",
+          "highlighted": true,
+          "section": "Place"
+        },
+        {
+          "key": "part_of",
+          "name": "Part of",
+          "kind": "bond",
+          "toward": "place",
+          "section": "Place"
+        },
+        {
+          "key": "who_lives_there",
+          "name": "Who lives there",
+          "kind": "bonds",
+          "toward": "npc",
+          "section": "Place"
+        },
+        {
+          "key": "hidden_danger",
+          "name": "Hidden danger",
+          "kind": "area",
+          "secret": true,
+          "section": "Place"
+        }
+      ],
+      "actions": []
+    },
+    {
+      "key": "quest",
+      "name": "Quest",
+      "plural": "Quests",
+      "icon": "reminder",
+      "color": "blue",
+      "descr": "The jobs of the group, with their reward and their progress.",
+      "role": "",
+      "initiative": "",
+      "fields": [
+        {
+          "key": "status",
+          "name": "Status",
+          "kind": "choice",
+          "choices": [
+            "Not started",
+            "In progress",
+            "Completed"
+          ],
+          "highlighted": true,
+          "section": "Quest"
+        },
+        {
+          "key": "given_by",
+          "name": "Given by",
+          "kind": "bond",
+          "toward": "npc",
+          "section": "Quest"
+        },
+        {
+          "key": "where",
+          "name": "Where",
+          "kind": "bond",
+          "toward": "place",
+          "section": "Quest"
+        },
+        {
+          "key": "reward",
+          "name": "Reward",
+          "kind": "text",
+          "section": "Quest"
+        }
+      ],
+      "actions": []
+    },
+    {
+      "key": "note",
+      "name": "Note",
+      "plural": "Notes",
+      "icon": "quill",
+      "color": "purple",
+      "descr": "Free text, where you can link the other sheets.",
+      "role": "",
+      "initiative": "",
+      "fields": [],
+      "actions": []
+    }
+  ],
+  "tables": [
+    {
+      "id": 200,
+      "name": "Names",
+      "lines": [
+        "Alden",
+        "Bertha",
+        "Corwin",
+        "Dahlia",
+        "Esther",
+        "Fulk",
+        "Gisela",
+        "Hilary",
+        "Lunet",
+        "Orson",
+        "Rowan",
+        "Sabina",
+        "Tamsin",
+        "Ulric",
+        "Wilmot",
+        "Yvaine"
+      ]
+    },
+    {
+      "id": 201,
+      "name": "Surnames",
+      "lines": [
+        "Ashdown",
+        "Barrow",
+        "Candlewick",
+        "Dunmore",
+        "Fairweather",
+        "Hollis",
+        "Larkspur",
+        "Marrow",
+        "Pennywise",
+        "Thatcher"
+      ]
+    },
+    {
+      "id": 202,
+      "name": "Names: Monsters",
+      "lines": [
+        "Crooked Fang",
+        "The Silent One",
+        "Bonegnawer",
+        "Mother Mud",
+        "Dead Eye",
+        "The Lord of the Well",
+        "Ninefingers",
+        "Old Rust"
+      ]
+    },
+    {
+      "id": 203,
+      "name": "Jobs",
+      "lines": [
+        "Blacksmith",
+        "Innkeeper",
+        "Bridge guard",
+        "Map seller",
+        "Herbalist",
+        "Bell ringer",
+        "Candle maker",
+        "Gravedigger",
+        "Weaver",
+        "Beekeeper"
+      ]
+    },
+    {
+      "id": 204,
+      "name": "Manners",
+      "lines": [
+        "Speaks in a very low voice",
+        "Laughs before finishing the sentence",
+        "Never looks anyone in the eye",
+        "Repeats the last word they hear",
+        "Counts coins while listening",
+        "Is always in a hurry",
+        "Asks questions instead of answering",
+        "Offers food to everyone"
+      ]
+    },
+    {
+      "id": 205,
+      "name": "Wishes",
+      "lines": [
+        "to pay off an old debt",
+        "to hear from a brother at sea",
+        "to leave the village before winter",
+        "to find out who is lying",
+        "to win the harvest contest",
+        "to sleep one whole night"
+      ]
+    },
+    {
+      "id": 206,
+      "name": "Passer-by",
+      "lines": [
+        "{Names} {Surnames}, {Jobs}. {Manners}, and wants {Wishes}."
+      ]
+    },
+    {
+      "id": 207,
+      "name": "Animals",
+      "lines": [
+        "Rooster",
+        "Otter",
+        "Heron",
+        "Badger",
+        "Ram",
+        "Carp",
+        "Hare",
+        "Owl"
+      ]
+    },
+    {
+      "id": 208,
+      "name": "Things",
+      "lines": [
+        "Lantern",
+        "Pickaxe",
+        "Kettle",
+        "Bell",
+        "Boot",
+        "Crown",
+        "Barrel",
+        "Needle"
+      ]
+    },
+    {
+      "id": 209,
+      "name": "Inn signs",
+      "lines": [
+        "The {Animals} and the {Things}",
+        "The {red|golden|sleeping|three-legged} {Animals}",
+        "The {broken|silver|last} {Things}"
+      ]
+    },
+    {
+      "id": 210,
+      "name": "Rumors",
+      "lines": [
+        "The mill turns at night even when there is no wind.",
+        "{Names} {Surnames} came back from the woods with somebody else's shoes.",
+        "A stranger is paying good money for old keys.",
+        "The well has given back a bucket that nobody lost.",
+        "The bell rang four times, but the bell ringer was at {Inn signs}."
+      ]
+    },
+    {
+      "id": 211,
+      "name": "Weather",
+      "lines": [
+        "Fine rain and no wind",
+        "A cold sun with long shadows",
+        "Fog up to the knees",
+        "Wind that smells of snow",
+        "A clear sky, and too many stars"
+      ]
+    },
+    {
+      "id": 212,
+      "name": "Encounters in the forest",
+      "lines": [
+        "3x {1d4 + 1} raiders lying in ambush",
+        "2x {1d4} hungry lynxes",
+        "A boar defending its den",
+        "A merchant called {Names} {Surnames}, with a broken cart",
+        "No encounter, but somebody is following the group from afar"
+      ]
+    },
+    {
+      "id": 213,
+      "name": "Treasure",
+      "lines": [
+        "4x {3d6} gold pieces",
+        "A gem worth {1d6 * 10} gold pieces",
+        "A vial of bitter water",
+        "An incomplete map",
+        "A letter signed by {Names} {Surnames}"
+      ]
+    },
+    {
+      "id": 214,
+      "name": "Monster attacks",
+      "lines": [
+        "Claws",
+        "Bite",
+        "Club",
+        "Tail",
+        "Stinger",
+        "Rusty blade"
+      ]
+    },
+    {
+      "id": 215,
+      "name": "Monster damage",
+      "lines": [
+        "2x 1d6 + 2",
+        "1d8 + 1",
+        "1d4 + 3",
+        "2d4 + 1"
+      ]
+    }
+  ],
+  "last_id": 1000
+}

@@ -1,0 +1,33 @@
+{
+  "name": "Nuovo mondo",
+  "preset": "Storia in bianco",
+  "descr": "Contiene soltanto gli appunti, e tutte le regole le inventi tu. È la scelta adatta se hai già in mente un gioco tuo.",
+  "example": "I dadi e i tiri li decidi tu, quando costruisci i modelli.",
+  "dice": [
+    "d4",
+    "d6",
+    "d8",
+    "d10",
+    "d12",
+    "d20",
+    "d100"
+  ],
+  "types": [
+    {
+      "key": "note",
+      "name": "Appunto",
+      "plural": "Appunti",
+      "icon": "quill",
+      "color": "purple",
+      "descr": "Note di testo libero, in cui puoi collegare le altre schede.",
+      "role": "",
+      "initiative": "",
+      "fields": [],
+      "actions": []
+    }
+  ],
+  "functions": [],
+  "outcome_bands": [],
+  "tables": [],
+  "last_id": 1000
+}

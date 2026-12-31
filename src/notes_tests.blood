@@ -1,0 +1,103 @@
+namespace yarnbard.notes
+
+test "properties are read even when Obsidian rewrites them" {
+    let t: str = "---\nstrength: 12\nweapon: \"[[Axe]]\"\nbackpack: [\"[[Rope, long]]\", \"[[Torch]]\"]\nlanguages:\n  - Common\n  - \"[[Elvish]]\"\ntext: 'l''innkeeper'\n---\nBody: x"
+    let p = properties(t)
+    assert yarnbard.model.field(p, "strength") == "12"
+        && yarnbard.model.field(p, "weapon") == "[[Axe]]"
+        && yarnbard.model.field(p, "backpack") == "[[Rope, long]]\n[[Torch]]"
+        && yarnbard.model.field(p, "languages") == "Common\n[[Elvish]]"
+        && yarnbard.model.field(p, "text") == "l'innkeeper"
+}
+
+test "changing a field leaves the rest alone" {
+    let t: str = "---\nlanguages:\n  - Common\n  - Elvish\nother: \"yours\"\n---\nBody\n"
+    let a: str = with_property(t, "languages", "Fighter\nOgre", true)
+    assert a == "---\nlanguages: [\"Fighter\", \"Ogre\"]\nother: \"yours\"\n---\nBody\n"
+    assert with_property(a, "languages", "") == "---\nother: \"yours\"\n---\nBody\n"
+    // Lines, quotes and backslashes come back unchanged.
+    let strange: str = "a \"b\" \\ c\nd: e"
+    assert yarnbard.model.field(properties(with_property("Body", "x", strange)), "x") == strange
+    // A value cannot close the properties and add others.
+    assert yarnbard.model.field(properties(with_property("", "x", "1\n---\nvisible: true")), "visible") == ""
+}
+
+test "a player never receives secret fields and blocks" {
+    let s = yarnbard.model.GameSystem {
+        types: [yarnbard.model.SheetType {
+            key: "png",
+            plural: "Characters",
+            fields: [yarnbard.model.Field { key: "role" }, yarnbard.model.Field { key: "plan", secret: true }]
+        }]
+    }
+    let e = compose(
+        "Characters/Innkeeper.md",
+        "---\nvisible: true\nrole: \"innkeeper\"\nplan: \"poison\"\nrest: \"old secret\"\n---\nHello.\n\n> [!segreto]\n> Spy.\n",
+        s
+    )
+    let character = yarnbard.model.Viewer { role: "character", name: "Ada" }
+    let r = readable_ones([e.clone()], s, character)
+    assert e.type_key == "png"
+        && r.len() == 1
+        && r[0].get_value("role") == "innkeeper"
+        && r[0].get_value("plan") == ""
+        && r[0].get_value("rest") == ""
+        && !r[0].body.contains("Spy")
+    let n = compose("Characters/Re.md", "hidden", s)
+    assert readable_ones([n.clone()], s, character).len() == 0
+        && readable_ones([n], s, yarnbard.model.Viewer { role: "character", sheet: "Characters/Re.md" }).len() == 1
+}
+
+test "paths stay inside the vault" {
+    for x in ["../x", "/etc/x", "a/../b", ".yarnbard/x", "a//b", ""] { assert clean(x) is .None }
+    assert clean("Places/A") is .Some(_)
+}
+
+test "what a player cannot see stays in place when they write" {
+    let t: str = "Hello %%note of master%% a all.\n\n> [!segreto]\n> Spy.\n\nFine."
+    let (seen, hidden_part) = split_hidden(t)
+    assert seen.contains("Hello") && seen.contains("Fine.") && !seen.contains("Spy") && !seen.contains("master")
+    let new_value: str = rejoin("Text new.", hidden_part)
+    assert new_value.starts_with("Text new.")
+        && new_value.contains("%%note of master%%")
+        && new_value.contains("> [!segreto]\n> Spy.")
+    // Rewriting several times neither loses nor duplicates anything.
+    let (a, b) = split_hidden(new_value)
+    assert a == "Text new." && split_hidden(rejoin(a, b)) == (a.clone(), b.clone())
+}
+
+test "secrets and comments never leak from long texts either" {
+    let s = yarnbard.model.GameSystem {
+        types: [yarnbard.model.SheetType { key: "png", fields: [yarnbard.model.Field { key: "story", kind: "area" }] }]
+    }
+    let e = compose(
+        "P/Innkeeper.md",
+        with_property(
+            "---\nvisible: true\ntype: png\n---\nHello %%poison%%.",
+            "story",
+            "Fine.\n\n> [!segreto]\n> Spy.\n\n%%arsenic%%"
+        ),
+        s
+    )
+    let r = redacted(e, s, yarnbard.model.Viewer { role: "character", name: "Ada" })
+    assert !r.body.contains("poison")
+        && r.get_value("story").contains("Fine")
+        && !r.get_value("story").contains("Spy")
+        && !r.get_value("story").contains("arsenic")
+}
+
+test "backslashes and quotes come back unchanged" {
+    for x in ["C:\\nuovo", "a\\", "\\\"", "\\\\n", "row\nnew"] {
+        assert yarnbard.model.field(properties(with_property("Body", "x", x)), "x") == x
+    }
+    assert yarnbard.model.field(properties(with_property("Body", "x", "one\\\ntwo", true)), "x") == "one\\\ntwo"
+}
+
+test "a new name reaches every link" {
+    assert rename_links(
+        "[[Colleverde]] [[Places/Colleverde|the town]] [[Colleverde |x]] [[Colleverde#Story]] [[Colleverdetto]]",
+        "Colleverde",
+        "Hamlet",
+        "Places/Colleverde.md"
+    ) == "[[Hamlet]] [[Places/Hamlet|the town]] [[Hamlet|x]] [[Hamlet#Story]] [[Colleverdetto]]"
+}

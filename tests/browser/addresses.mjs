@@ -1,0 +1,21 @@
+// The pages visited by the checks on spacing and overflowing text.
+export const ADDRESSES = {
+  table: '/',
+  heroes: '/listing?t=character',
+  monsters: '/listing?t=monster&d=sheet:Monsters/Iron%20boar.md',
+  sheet: '/sheet?f=Characters/Silvan%20Moonsilver.md',
+  weapon: '/sheet?f=Weapons/Dagger.md',
+  place: '/sheet?f=Places/Greenhill.md',
+  write: '/sheet?f=Places/Greenhill.md&write=1',
+  builder: '/builder',
+  fields: '/builder?t=weapon',
+  actions: '/builder?t=character&s=actions',
+  action: '/builder?t=monster&s=actions&d=action:',
+  look: '/builder?t=character&s=look',
+  wordsets: '/generator',
+  create: '/create',
+  worlds: '/worlds',
+  guide: '/guide',
+  options: '/options',
+  search: '/listing?q=brenna',
+};

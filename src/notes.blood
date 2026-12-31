@@ -1,0 +1,675 @@
+/// Sheets are ordinary Markdown files in folders, the same ones Obsidian opens.
+/// The properties at the top hold the fields. Players cannot see a sheet until it says `visible: true`.
+namespace yarnbard.notes
+
+/// Accepts only relative paths inside the vault that end in `.md` and contain no hidden folders.
+pub fn clean(path_in_vault: str) -> Option<str> {
+    let p: str = path_in_vault.trim()
+    if p.is_empty() || p.len() > 300 || p.contains("\\") || p.contains("\0") || p.contains("\n") { return .None }
+    let parts: Vec<str> = p.split("/")
+    for s in parts {
+        if s.trim().is_empty() || s.starts_with(".") || s.starts_with(" ") { return .None }
+    }
+    if p.ends_with(".md") { .Some(p) } else { .Some("$p.md") }
+}
+
+/// Fingerprint of a text (FNV-1a), used to notice that a file has changed in the meantime.
+@overflow(wrap)
+pub fn fingerprint(text: str) -> str {
+    let h: u64 = 14695981039346656037
+    for i in 0..text.len() { h = (h ^ text.byte(i).to_u64()) * 1099511628211 }
+    "$h"
+}
+
+/// Splits the properties at the top (between two `---` lines) from the body.
+pub fn split_front_matter(text: str) -> (Vec<str>, str) {
+    // Some editors put an invisible mark at the start of the file.
+    let lines: Vec<str> = text.replace("\r\n", "\n").split("\n")
+    if lines[0].starts_with("\u{feff}") { lines[0] = lines[0].replace("\u{feff}", "") }
+    if lines.len() < 2 || lines[0].trim() != "---" { return ([], text.clone()) }
+    for i in 1..lines.len() {
+        if lines[i].trim() == "---" {
+            return (lines.slice(1, i), std.text.join(lines.slice(i + 1, lines.len()), "\n"))
+        }
+    }
+    ([], text.clone())
+}
+
+/// Replaces the body and leaves the properties as they are.
+pub fn with_body(text: str, body: str) -> str {
+    let (lines, _old) = split_front_matter(text)
+    // A body that begins like a list of properties must not become one, or a player could write any property.
+    if lines.len() == 0 {
+        return if body.trim().starts_with("---") || body.starts_with("\u{feff}") {
+            "---\n---\n$body"
+        } else {
+            body.clone()
+        }
+    }
+    "---\n${std.text.join(lines, "\n")}\n---\n$body"
+}
+
+/// The text without link syntax: `[[Note|word]]` becomes "word".
+pub fn plain_text(text: str) -> str {
+    let out: str = ""
+    let from: u64 = 0
+    while true {
+        let a: u64 = text.find_from("[[", from) ?? text.len()
+        let z: u64 = text.find_from("]]", a) ?? text.len()
+        if z >= text.len() { break }
+        out.push(text[from..a])
+        let inner: str = text[a + 2..z].clone()
+        let parts: Vec<str> = inner.split("|")
+        out.push(parts[parts.len() - 1])
+        from = z + 2
+    }
+    out.push(text[from..text.len()])
+    out
+}
+
+/// The first sentence of the note, for lists.
+pub fn excerpt(text: str) -> str {
+    let (_p, body) = split_front_matter(text)
+    for r in without_secrets(body).split("\n") {
+        let t: str = r.trim()
+        if !t.is_empty() && !t.starts_with("#") && !t.starts_with("%%") && !t.starts_with("|") && !t.starts_with("!") {
+            t = plain_text(t)
+            for x in ["**", "> ", "- "] { t = t.replace(x, "") }
+            if t.len() > 130 { return "${t[0..t.floor_char_boundary(130)].trim()}..." }
+            return t
+        }
+    }
+    ""
+}
+
+/// Stands in for a removed comment, so its line does not look empty and does not end the secret it sits in.
+const REMOVED: str = "\u{2}"
+
+/// A secret opens with `[!secret]`, or with `[!segreto]` for whoever writes in Italian. It can also sit inside a list,
+/// as in `- > [!secret]`. When in doubt, such a line is secret.
+fn opens_secret(line: str) -> bool {
+    let s: str = std.text.ascii_lower_str(line.replace(" ", "").replace("\t", "").replace("\u{a0}", "").replace(REMOVED, "")).replace("[!secret]", "[!segreto]").replace("[!secret|", "[!segreto|")
+    let a: u64 = s.find_from(">", 0) ?? s.len()
+    a < s.len()
+        && ((s.find_from("[!segreto]", a) ?? s.len()) < s.len() || (s.find_from("[!segreto|", a) ?? s.len()) < s.len())
+}
+/// Where the brackets of `[!secret|Anna]` start and end. A checkbox or a link may come before them.
+fn secret_heading(line: str) -> (u64, u64) {
+    let lowered: str = std.text.ascii_lower_str(line)
+    let from: u64 = lowered.find_from(">", 0) ?? 0
+    let a: u64 = lowered.find_from("[!segreto", from) ?? lowered.find_from("[!secret", from) ?? (lowered.find_from(
+        "[",
+        from
+    ) ?? from)
+    (a, line.find_from("]", a) ?? line.len())
+}
+/// The text after the brackets.
+fn after_heading(line: str) -> str {
+    let (_a, z) = secret_heading(line)
+    if z < line.len() { line[z + 1..line.len()].clone() } else { "" }
+}
+
+/// A text as this person is allowed to read it.
+pub fn readable_by(text: str, who: yarnbard.model.Viewer) -> str {
+    if who.gm() || !(text.contains("[!") || text.contains("%%")) { text.clone() } else { scrub(text, who.name) }
+}
+
+/// The part of a value that counts in formulas, rolls and links. Comments and secrets are only for reading.
+pub fn open_part(text: str) -> str {
+    if text.contains("[!") || text.contains("%%") { scrub(text, "").trim() } else { text.clone() }
+}
+
+/// Removes comments and secrets, except the ones shared with this person.
+fn scrub(text: str, name: str) -> str { secrets_for(comments(text).0, name).replace(REMOVED, "") }
+
+/// A name that is safe in the heading of a secret, without the characters that would break it.
+fn plain_name(name: str) -> str {
+    let s: str = name.clone()
+    for x in [",", "|", "[", "]", ">"] { s = s.replace(x, " ") }
+    s.trim()
+}
+
+/// Who the Game Master has confided a secret to: `> [!secret|Anna, Bruno]`.
+fn confidants(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let (head, z) = secret_heading(line)
+    let a: u64 = line.find_from("|", head) ?? line.len()
+    if a >= z || z >= line.len() { return out }
+    let names: str = line[a + 1..z].clone()
+    for x in names.split(",") { if !x.trim().is_empty() { out.push(x.trim()) } }
+    out
+}
+
+/// Removes the `> [!secret]` blocks. The removed text never reaches the players.
+pub fn without_secrets(text: str) -> str { secrets_for(text, "") }
+
+/// Like `without_secrets`, but keeps the secrets confided to this person.
+/// When in doubt it removes, including lines right below the block, which Markdown would join to the quote.
+pub fn secrets_for(text: str, name: str) -> str {
+    let out: Vec<str> = []
+    let inside: bool = false
+    let theirs: bool = false
+    let me: str = plain_name(name)
+    for r in text.replace("\r\n", "\n").split("\n") {
+        if opens_secret(r) { inside = true; theirs = !me.is_empty() && confidants(r).contains(me) }
+        if inside && r.trim().is_empty() { inside = false; theirs = false }
+        if !inside || theirs { out.push(r.clone()) }
+    }
+    std.text.join(out, "\n")
+}
+
+/// Splits a text into the part a player can read and rewrite and the part that stays hidden,
+/// that is the secret blocks and Obsidian's `%%...%%` comments.
+pub fn split_hidden(text: str) -> (str, str) {
+    let (plain, removed_ones) = comments(text)
+    let hidden_ones: Vec<str> = []
+    let loose: Vec<str> = []
+    let inside: bool = false
+    let k: u64 = 0
+    for r in plain.replace("\r\n", "\n").split("\n") {
+        if opens_secret(r) { inside = true; if hidden_ones.len() > 0 { hidden_ones.push("") } }
+        if inside && r.trim().is_empty() { inside = false }
+        // A comment inside a secret goes back to its place, the others are collected at the end.
+        let parts: Vec<str> = r.split(REMOVED)
+        let unredacted: str = parts[0].clone()
+        for j in 1..parts.len() {
+            if k < removed_ones.len() {
+                if inside { unredacted.push(removed_ones[k]) } else { loose.push(removed_ones[k].clone()) }
+            }
+            k += 1
+            unredacted.push(parts[j])
+        }
+        if inside { hidden_ones.push(unredacted) }
+    }
+    if loose.len() > 0 && hidden_ones.len() > 0 { hidden_ones.push("") }
+    for x in loose { hidden_ones.push(x.clone()) }
+    (without_secrets(plain).replace(REMOVED, "").trim(), std.text.join(hidden_ones, "\n"))
+}
+
+/// Removes `%%...%%` comments. One that is never closed runs to the end of the text.
+fn comments(text: str) -> (str, Vec<str>) {
+    let out: str = ""
+    let taken_out: Vec<str> = []
+    let from: u64 = 0
+    while true {
+        let a: u64 = text.find_from("%%", from) ?? text.len()
+        if a >= text.len() { break }
+        let z: u64 = text.find_from("%%", a + 2) ?? text.len()
+        let finish: u64 = if z >= text.len() { text.len() } else { z + 2 }
+        out.push(text[from..a])
+        out.push(REMOVED)
+        // A comment left open gets closed, otherwise it would also hide whatever is written after it.
+        taken_out.push(if z >= text.len() { "${text[a..finish].trim()}%%" } else { text[a..finish].clone() })
+        from = finish
+    }
+    out.push(text[from..text.len()])
+    (out, taken_out)
+}
+
+/// A player's new text, followed by what that player could not see.
+pub fn rejoin(new_value: str, hidden_part: str) -> str {
+    if hidden_part.trim().is_empty() { new_value.clone() } else { "${new_value.trim()}\n\n$hidden_part\n" }
+}
+
+/// Adds or removes a person among those who know secret number `n`.
+pub fn confide(text: str, n: u64, name: str) -> str {
+    let out: Vec<str> = []
+    let k: u64 = 0
+    let him: str = plain_name(name)
+    for r in text.split("\n") {
+        if !opens_secret(r) { out.push(r.clone()); continue }
+        if k == n && !him.is_empty() {
+            let rest: Vec<str> = []
+            for x in confidants(r) { if x != him { rest.push(x.clone()) } }
+            if rest.len() == confidants(r).len() { rest.push(him.clone()) }
+            let head: str = r[0..secret_heading(r).0].clone()
+            let word: str = if std.text.ascii_lower_str(r).contains("[!secret") { "secret" } else { "segreto" }
+            out.push(if rest.len() == 0 {
+                "$head[!$word]${after_heading(r)}"
+            } else {
+                "$head[!$word|${std.text.join(rest, ", ")}]${after_heading(r)}"
+            })
+        } else { out.push(r.clone()) }
+        k += 1
+    }
+    std.text.join(out, "\n")
+}
+
+/// For each secret, who knows it and how its text begins.
+pub fn secrets_of(text: str) -> Vec<(Vec<str>, str)> {
+    let out: Vec<(Vec<str>, str)> = []
+    let inside: bool = false
+    let who: Vec<str> = []
+    let start: str = ""
+    for r in "$text\n".split("\n") {
+        let opens_with: bool = opens_secret(r)
+        if inside && (opens_with || r.trim().is_empty()) { out.push((who.clone(), start.clone())); inside = false }
+        if opens_with {
+            inside = true
+            who = confidants(r)
+            start = after_heading(r).trim()
+        } else if inside && start.is_empty() {
+            start = plain_text(r.trim().replace("> ", "").replace(">", "")).trim()
+        }
+    }
+    for i in 0..out.len() {
+        if out[i].1.len() > 60 { out[i].1 = "${out[i].1[0..out[i].1.floor_char_boundary(60)].trim()}..." }
+    }
+    out
+}
+
+/// True when this secret was shared with one of these people.
+pub fn confided(name: str, who: [str]) -> bool { yarnbard.model.one_of(who, plain_name(name)) }
+
+/// Turns secret block number `n` into an ordinary block that players can see.
+pub fn reveal(text: str, n: u64, title: str = "Revealed") -> str {
+    let out: Vec<str> = []
+    let k: u64 = 0
+    for r in text.split("\n") {
+        if opens_secret(r) {
+            if k == n {
+                let head: str = r[0..secret_heading(r).0].clone()
+                out.push("$head[!info] $title")
+                // Text next to the heading moves down one line, inside the same quote.
+                let margin: str = ""
+                for i in 0..head.len() { margin.push(if head.byte(i) == '>' { ">" } else { " " }) }
+                if !after_heading(r).trim().is_empty() { out.push("$margin${after_heading(r).trim()}") }
+            } else { out.push(r.clone()) }
+            k += 1
+        } else {
+            out.push(r.clone())
+        }
+    }
+    std.text.join(out, "\n")
+}
+
+/// How many secrets the text holds.
+pub fn count_secrets(text: str) -> u64 {
+    let k: u64 = 0
+    for r in text.split("\n") { if opens_secret(r) { k += 1 } }
+    k
+}
+
+/// Encodes a text for use in a URL.
+pub fn url_encode(s: str) -> str {
+    let digits: str = "0123456789ABCDEF"
+    let out: str = ""
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        let safe: bool = (b >= 'a' && b <= 'z')
+            || (b >= 'A' && b <= 'Z')
+            || (b >= '0' && b <= '9')
+            || b == '-'
+            || b == '_'
+            || b == '.'
+            || b == '/'
+        if safe {
+            out.push_byte(b)
+        } else {
+            let top: u64 = (b / 16).to_u64()
+            let bottom: u64 = (b % 16).to_u64()
+            out.push("%")
+            out.push(digits[top..top + 1])
+            out.push(digits[bottom..bottom + 1])
+        }
+    }
+    out
+}
+
+/// A file name that Obsidian and every operating system accept.
+pub fn file_name(name: str) -> str {
+    let s: str = name.clone()
+    for x in [",", "/", "\\", ":", "*", "?", "\"", "<", ">", "|", "#", "^", "[", "]", "\n", "\r", "\t"] {
+        s = s.replace(x, " ")
+    }
+    s = s.trim()
+    while s.starts_with(".") { s = s[1..s.len()].clone().trim() }
+    if s.len() > 80 { s = s[0..s.floor_char_boundary(80)].clone().trim() }
+    s
+}
+
+/// A sheet's file name, shortened at the last whole word when it is too long.
+pub fn sheet_name(name: str) -> str {
+    let s: str = name.clone()
+    for x in [",", "/", "\\", ":", "*", "?", "\"", "<", ">", "|", "#", "^", "[", "]", "\n", "\r", "\t"] {
+        s = s.replace(x, " ")
+    }
+    let out: str = ""
+    for x in s.split(" ") {
+        if x.is_empty() { continue }
+        if !out.is_empty() && out.len() + 1 + x.len() > 80 { break }
+        if !out.is_empty() { out.push(" ") }
+        out.push(x)
+    }
+    file_name(out)
+}
+
+/// The properties at the top. A list, on one line or on several, becomes a text with one entry per line.
+pub fn properties(text: str) -> Vec<(str, str)> {
+    let (lines, _body) = split_front_matter(text)
+    let out: Vec<(str, str)> = []
+    // A multi-line text can also be written indented, after a `|` or `>` sign.
+    let block: str = ""
+    // A quoted value may continue on the indented lines that follow.
+    let open_quote: str = ""
+    for r in lines {
+        let s: str = r.trim()
+        if !open_quote.is_empty() {
+            let u: u64 = out.len() - 1
+            if r.starts_with(" ") || r.starts_with("\t") || s.is_empty() {
+                out[u].1 = "${out[u].1} $s"
+                if s.ends_with(open_quote) { out[u].1 = bare(out[u].1); open_quote = "" }
+                continue
+            }
+            open_quote = ""
+        }
+        if !block.is_empty() {
+            if s.is_empty() || r.starts_with(" ") || r.starts_with("\t") {
+                let u: u64 = out.len() - 1
+                out[u].1 = if out[u].1.is_empty() {
+                    s
+                } else {
+                    "${out[u].1}${if block == ">" && !s.is_empty() { " " } else { "\n" }}$s"
+                }
+                continue
+            }
+            block = ""
+        }
+        if (r.starts_with(" ") || r.starts_with("-")) && s.starts_with("-") && out.len() > 0 {
+            let u: u64 = out.len() - 1
+            let v: str = bare(s[1..s.len()].trim())
+            out[u].1 = if out[u].1.is_empty() { v } else { "${out[u].1}\n$v" }
+            continue
+        }
+        let k: u64 = r.find_from(":", 0) ?? r.len()
+        if k == 0 || k >= r.len() || r.starts_with(" ") { continue }
+        let v: str = r[k + 1..r.len()].trim()
+        if yarnbard.model.one_of(["|", "|-", "|+", ">", ">-", ">+"], v) {
+            block = v[0..1].clone()
+            out.push((key_of(r), ""))
+            continue
+        }
+        if v.starts_with("[") && v.ends_with("]") && !v.starts_with("[[") {
+            v = std.text.join(entries(v[1..v.len() - 1].clone()), "\n")
+        } else {
+            v = bare(v)
+        }
+        if (r[k + 1..r.len()].trim().starts_with("\"") || r[k + 1..r.len()].trim().starts_with("'"))
+            && v == r[k + 1..r.len()].trim() {
+            open_quote = v[0..1].clone()
+        }
+        out.push((key_of(r), v))
+    }
+    for i in 0..out.len() { out[i].1 = out[i].1.trim() }
+    out
+}
+
+/// The property name on this line. YAML allows quotes and a space before the colon.
+fn key_of(r: str) -> str {
+    if r.starts_with(" ") || r.starts_with("\t") || r.starts_with("-") {
+        ""
+    } else {
+        bare(r[0..(r.find_from(":", 0) ?? 0)].trim())
+    }
+}
+
+/// Removes the outer quotes.
+fn bare(v: str) -> str {
+    if v.len() >= 2 && v.starts_with("\"") && v.ends_with("\"") {
+        return v[1..v.len() - 1].clone().replace("\\\\", "\u{1}").replace("\\\"", "\"").replace("\\n", "\n").replace("\u{1}", "\\")
+    }
+    if v.len() >= 2 && v.starts_with("'") && v.ends_with("'") { return v[1..v.len() - 1].clone().replace("''", "'") }
+    v.clone()
+}
+
+/// The entries of a one-line list. Commas inside quotes do not count.
+fn entries(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    let inside: bool = false
+    let protected: bool = false
+    for i in 0..s.len() {
+        if s.byte(i) == '"' && !protected { inside = !inside }
+        protected = s.byte(i) == '\\' && !protected
+        if s.byte(i) == ',' && !inside {
+            let v: str = bare(s[from..i].trim())
+            if !v.is_empty() { out.push(v) }
+            from = i + 1
+        }
+    }
+    let v: str = bare(s[from..s.len()].trim())
+    if !v.is_empty() { out.push(v) }
+    out
+}
+
+fn quoted(v: str) -> str {
+    "\"${v.replace("\\", "\\\\").replace("\"", "\\\"").replace("\r", "").replace("\n", "\\n")}\""
+}
+
+/// Writes a property that Obsidian reads back without ambiguity.
+fn line(name: str, value: str, sheet_list: bool) -> str {
+    let v: str = value.trim()
+    if sheet_list {
+        let r: Vec<str> = []
+        for x in v.split("\n") { if !x.trim().is_empty() { r.push(quoted(x.trim())) } }
+        return "$name: [${std.text.join(r, ", ")}]"
+    }
+    let simple: bool = v == "true" || v == "false" || (std.num.parse_i64(v) ?? -999999) != -999999
+    if simple { "$name: $v" } else { "$name: ${quoted(v)}" }
+}
+
+/// Sets a property and leaves the rest untouched. An empty value removes the property.
+pub fn with_property(text: str, name: str, value: str, sheet_list: bool = false) -> str {
+    let (lines, body) = split_front_matter(text)
+    let out: Vec<str> = ["---"]
+    let done: bool = false
+    let skip: bool = false
+    for r in lines {
+        if skip && (r.starts_with(" ") || r.starts_with("-") || r.trim().is_empty()) { continue }
+        skip = false
+        if key_of(r) == name {
+            skip = true
+            if !done && !value.trim().is_empty() { out.push(line(name, value, sheet_list)) }
+            done = true
+        } else { out.push(r.clone()) }
+    }
+    if !done && !value.trim().is_empty() { out.push(line(name, value, sheet_list)) }
+    out.push("---")
+    out.push(body.clone())
+    std.text.join(out, "\n")
+}
+
+/// Builds a sheet from its path and text. Without a `type` property the folder decides the type.
+pub fn compose(path_in_vault: str, text: str, s: yarnbard.model.GameSystem) -> yarnbard.model.Entity {
+    let parts: Vec<str> = path_in_vault.split("/")
+    let file: str = parts[parts.len() - 1].clone()
+    let values = properties(text)
+    let (_p, body) = split_front_matter(text)
+    let type_key: str = yarnbard.model.field(values, "type")
+    if type_key.is_empty() {
+        for t in s.types { if parts.len() > 1 && file_name(t.plural) == parts[0] { type_key = t.key.clone() } }
+    }
+    yarnbard.model.Entity {
+        path_in_vault: path_in_vault.clone(), name: if file.ends_with(".md") {
+            file[0..file.len() - 3].clone()
+        } else {
+            file
+        }, type_key,
+        visible: yarnbard.model.field(
+            values,
+            "visible"
+        ) == "true", author: yarnbard.model.field(values, "author"), image: yarnbard.model.field(values, "image"),
+        values, body,
+    }
+}
+
+fn collect(
+    vault: str,
+    subfolder: str,
+    level: i64,
+    s: yarnbard.model.GameSystem,
+    mut out: Vec<yarnbard.model.Entity>
+) needs {
+    std.sys.Fs
+} {
+    if level > 5 || out.len() > 20000 { return }
+    for v in std.sys.Fs.list(if subfolder.is_empty() { vault.clone() } else { std.path.join(vault, subfolder) }) ?? [] {
+        // A name with the marks of `language.blood` would break every page that lists it.
+        if v.name.starts_with(".") || yarnbard.language.without_marks(v.name) != v.name { continue }
+        let rel: str = if subfolder.is_empty() { v.name.clone() } else { "$subfolder/${v.name}" }
+        if v.kind == .Dir { collect(vault, rel, level + 1, s, mut out) }
+        else if v.kind == .File && v.name.ends_with(".md") {
+            out.push(compose(
+                rel,
+                yarnbard.language.without_marks(std.sys.Fs.read_text(std.path.join(vault, rel)) ?? ""),
+                s
+            ))
+        }
+    }
+}
+
+/// All the sheets of the vault, sorted by name.
+pub fn all_entities(vault: str, s: yarnbard.model.GameSystem) -> Vec<yarnbard.model.Entity> needs { std.sys.Fs } {
+    let out: Vec<yarnbard.model.Entity> = []
+    collect(vault, "", 0, s, mut out)
+    out.sort_by({
+        (
+            a: yarnbard.model.Entity,
+            b: yarnbard.model.Entity
+        ) -> Ordering => std.text.ascii_lower_str(a.name).cmp(std.text.ascii_lower_str(b.name))
+    })
+    out
+}
+
+/// What a person can read: visible sheets, their own and their character. Secret fields and blocks are left out.
+pub fn readable_ones(
+    all_entities: [yarnbard.model.Entity],
+    s: yarnbard.model.GameSystem,
+    who: yarnbard.model.Viewer
+) -> Vec<yarnbard.model.Entity> {
+    if who.gm() { return all_entities.to_vec() }
+    let out: Vec<yarnbard.model.Entity> = []
+    for e in all_entities { if can_read(e, who) { out.push(redacted(e, s, who)) } }
+    out
+}
+
+/// A sheet can be read by the Game Master, by everyone when it is visible, and by whoever may write it.
+pub fn can_read(e: yarnbard.model.Entity, who: yarnbard.model.Viewer) -> bool {
+    who.gm() || e.visible || can_write(e, who)
+}
+/// The Game Master writes everything. Players write their assigned sheet and the ones they created.
+pub fn can_write(e: yarnbard.model.Entity, who: yarnbard.model.Viewer) -> bool {
+    who.gm()
+        || (who.role == "character"
+            && ((!who.sheet.is_empty() && e.path_in_vault == who.sheet) || (!who.name.is_empty() && e.author == who.name)))
+}
+
+/// A copy without anything this person must not know.
+pub fn redacted(
+    e: yarnbard.model.Entity,
+    s: yarnbard.model.GameSystem,
+    who: yarnbard.model.Viewer
+) -> yarnbard.model.Entity {
+    let r = e.clone()
+    r.body = scrub(e.body, who.name)
+    let t: i64 = s.type_key(e.type_key)
+    let values: Vec<(str, str)> = []
+    for v in e.values {
+        // A value with no matching field may come from a secret field that was deleted, so it is not shown.
+        let i: i64 = if t < 0 { -1 } else { s.types[t.to_u64()].field(v.0) }
+        if i >= 0 && !s.types[t.to_u64()].fields[i.to_u64()].secret {
+            values.push((
+                v.0.clone(),
+                if v.1.contains("[!") || v.1.contains("%%") { scrub(v.1, who.name) } else { v.1.clone() }
+            ))
+        }
+    }
+    r.values = move values
+    r
+}
+
+/// `[[Name]]` becomes a link to the sheet if the reader can open it. Otherwise it leads to creating it,
+/// so a hidden sheet and a missing one look exactly the same.
+pub fn linkify(text: str, notes: [yarnbard.model.Entity]) -> str {
+    let out: str = ""
+    let from: u64 = 0
+    while true {
+        let a: u64 = text.find_from("[[", from) ?? text.len()
+        let z: u64 = text.find_from("]]", a) ?? text.len()
+        if a >= text.len() || z >= text.len() { break }
+        let picture: bool = a > from && text.byte(a - 1) == '!'
+        out.push(text[from..if picture { a - 1 } else { a }])
+        let inner: str = text[a + 2..z].clone()
+        let parts: Vec<str> = inner.split("|")
+        let name: str = yarnbard.model.without_bar(parts[0].split("#")[0].trim())
+        let label: str = parts[parts.len() - 1].clone()
+        from = z + 2
+        if picture {
+            let parts: Vec<str> = name.split("/")
+            out.push("![](/file/${url_encode(parts[parts.len() - 1])})")
+            continue
+        }
+        let path: str = ""
+        for n in notes {
+            if n.name == name || n.path_in_vault == name || n.path_in_vault == "$name.md" {
+                path = n.path_in_vault.clone()
+            }
+        }
+        out.push(if path.is_empty() {
+            "[$label](/create?name=${url_encode(name)})"
+        } else {
+            "[$label](/sheet?f=${url_encode(path)})"
+        })
+    }
+    out.push(text[from..text.len()])
+    out
+}
+
+/// True if the sheet mentions that title, in its text or in its fields.
+pub fn mentions(e: yarnbard.model.Entity, name: str, path_in_vault: str) -> bool {
+    for x in yarnbard.model.linked_names(e.body) { if leads_to(x, name, path_in_vault) { return true } }
+    for v in e.values {
+        for x in yarnbard.model.linked_names(v.1) { if leads_to(x, name, path_in_vault) { return true } }
+    }
+    false
+}
+
+/// A link can contain just the name or the folder too, as in `[[Places/Greenhill]]`.
+/// With a folder it only matches the sheet stored there, because two folders can hold sheets with the same name.
+fn leads_to(link: str, name: str, path_in_vault: str) -> bool {
+    if !link.contains("/") { return link == name || link == "$name.md" }
+    let m: str = if link.ends_with(".md") { link.clone() } else { "$link.md" }
+    path_in_vault == m || path_in_vault.ends_with("/$m")
+}
+
+/// Updates the links to a sheet that changes name. Labels and headings are kept.
+pub fn rename_links(text: str, old: str, new_value: str, path_in_vault: str) -> str {
+    let out: str = ""
+    let from: u64 = 0
+    while true {
+        let a: u64 = text.find_from("[[", from) ?? text.len()
+        let z: u64 = text.find_from("]]", a) ?? text.len()
+        if a >= text.len() || z >= text.len() { break }
+        let inner: str = text[a + 2..z].clone()
+        let link: str = inner.split("|")[0].split("#")[0].clone()
+        if link.ends_with("\\") { link = link[0..link.len() - 1].clone() }
+        out.push(text[from..a + 2])
+        if leads_to(link.trim(), old, path_in_vault) {
+            let parts: Vec<str> = link.trim().split("/")
+            for i in 0..parts.len() - 1 { out.push("${parts[i]}/") }
+            out.push(new_value)
+            out.push(inner[link.len()..inner.len()])
+        } else { out.push(inner) }
+        out.push("]]")
+        from = z + 2
+    }
+    out.push(text[from..text.len()])
+    out
+}
+
+/// The text of a note, or nothing when the path leaves the vault or the file is not valid UTF-8.
+pub fn read_note(vault: str, path_in_vault: str) -> Option<str> needs { std.sys.Fs } {
+    let .Some(p) = clean(path_in_vault) else { return .None }
+    let t: str = std.sys.Fs.read_text(std.path.join(vault, p)) catch { _ => return .None }
+    .Some(yarnbard.language.without_marks(t))
+}

@@ -1,0 +1,1469 @@
+/// The pages for playing: table, lists, sheets, random tables and search.
+namespace yarnbard.views
+
+/// A game system to start from, shown as a card in "New world".
+pub struct Suggestion { id: str, name: str, descr: str, example: str = "", full: bool }
+
+/// Everything a page needs to draw itself. For a player `notes` holds only what they can read, already without secrets.
+pub struct Page {
+    m: yarnbard.model.World, notes: Vec<yarnbard.model.Entity> = [], g: yarnbard.model.Session, who: yarnbard.model.Viewer,
+    path_in_vault: str = "/", q: Vec<(str, str)> = [], lang: str = "en", host: str = "", vault: str = "",
+    /// The changes that can be undone, most recent first, and the one that can be redone. Only for the Game Master.
+    recent: Vec<str> = [], after: str = "", version: i64 = 0,
+    worlds: Vec<str> = [], open_world: str = "", last: str = "", suggestions: Vec<Suggestion> = [], guide: str = "",
+}
+fn Page.q_(p: Page, k: str) -> str { yarnbard.model.field(p.q, k) }
+
+fn urlenc(s: str) -> str { yarnbard.notes.url_encode(s) }
+fn lowercased(s: str) -> str { std.text.ascii_lower_str(s) }
+
+/// The type of a sheet, or a neutral one for notes without a type.
+fn type_of(p: Page, e: yarnbard.model.Entity) -> yarnbard.model.SheetType {
+    let i: i64 = p.m.s.type_key(e.type_key)
+    if i < 0 {
+        yarnbard.model.SheetType { name: "⸢Note⸣", plural: "⸢Notes⸣", icon: "note", color: "purple" }
+    } else {
+        p.m.s.types[i.to_u64()].clone()
+    }
+}
+
+/// The sheet as the viewer is allowed to read it.
+fn readable(p: Page, path_in_vault: str) -> Option<yarnbard.model.Entity> {
+    for e in p.notes { if e.path_in_vault == path_in_vault || e.name == path_in_vault { return .Some(e.clone()) } }
+    .None
+}
+
+/// The color of the page: that of the open sheet's type, or that of the section.
+pub fn color(p: Page) -> str {
+    let i: i64 = p.m.s.type_key(if p.path_in_vault == "/sheet" {
+        match readable(p, p.q_("f")) { .Some(e) => e.type_key.clone(), .None => "" }
+    } else {
+        p.q_("t")
+    })
+    if i >= 0 { return p.m.s.types[i.to_u64()].color.clone() }
+    match p.path_in_vault {
+        "/" => "red",
+        "/worlds" | "/world" => "green",
+        "/builder" | "/generator" | "/create" | "/guide" => "ochre",
+        _ => "purple"
+    }
+}
+
+/// Pages that belong to the app and to no world in particular. The Game Master sees them with a bar at the top and
+/// without the left column.
+pub fn is_general(p: Page) -> bool {
+    p.open_world.is_empty() || (p.who.gm() && yarnbard.model.one_of(["/worlds", "/options", "/guide"], p.path_in_vault))
+}
+
+/// The left column, or the top bar on the general pages.
+pub fn navigation(p: Page) -> html.Html {
+    if is_general(p) {
+        return html"<nav class='top-bar'><a class='mark red' href='/worlds'>${icon_svg("yarnbard")}Yarnbard</a><div
+            class='group-menu'>${
+                menu_item(p, "/worlds", "⸢My worlds⸣", "world", "green", "")
+            }${
+                menu_item(p, "/guide", "⸢Guide⸣", "rule", "ochre", "")
+            }${
+                menu_item(p, "/options", "⸢Options⸣", "options", "purple", "")
+            }${
+                only_if(!p.open_world.is_empty(), menu_item(p, "/", "⸢Back to the table⸣", "table", "red", ""))
+            }</div></nav>"
+    }
+    let entries: Vec<html.Html> = []
+    for t in p.m.s.types { entries.push(menu_item(p, "/listing?t=${t.key}", t.plural, t.icon, t.color, t.key)) }
+    let untied: bool = false
+    for e in p.notes { if p.m.s.type_key(e.type_key) < 0 { untied = true } }
+    if untied { entries.push(menu_item(p, "/listing?t=", "⸢Other notes⸣", "note", "purple", "~")) }
+    let gm: bool = p.who.gm()
+    let is_mine = only_if(
+        !p.who.sheet.is_empty(),
+        menu_item(p, "/sheet?f=${urlenc(p.who.sheet)}", "⸢My sheet⸣", "star", "green", "~mine")
+    )
+    let build_page = only_if(
+        gm,
+        html"<div
+            class='group-menu'>${
+                menu_item(p, "/builder", "⸢Build⸣", "create", "ochre", "")
+            }${
+                menu_item(p, "/generator", "⸢Random generator⸣", "trials", "ochre", "")
+            }${
+                menu_item(p, "/world", "⸢Players and world⸣", "bonds", "green", "")
+            }</div>"
+    )
+    html"<nav><a class='mark' href='/'>${p.m.s.name}</a><button type='button' class='search'
+                data-open='search'>⸢Search⸣ <kbd>⸢Ctrl K⸣</kbd></button><a class='button strong' href='/create'>⸢+ Create⸣</a><div
+        class='group-menu'>${menu_item(p, "/", "⸢At the table⸣", "table", "red", "")}$is_mine</div><div
+        class='group-menu'>$entries</div>$build_page<div
+        class='group-menu toolbar'>${
+            only_if(gm, menu_item(p, "/worlds", "⸢My worlds⸣", "world", "green", ""))
+        }${
+            menu_item(p, "/guide", "⸢Guide⸣", "rule", "ochre", "")
+        }${
+            menu_item(p, "/options", "⸢Options⸣", "options", "purple", "")
+        }</div></nav>"
+}
+
+fn menu_item(p: Page, where_to: str, name: str, icon: str, color: str, type_key: str) -> html.Html {
+    let base: str = where_to.split("?")[0].clone()
+    let theirs: str = if p.path_in_vault == "/sheet" {
+        if p.q_("f") == p.who.sheet && !p.who.sheet.is_empty() {
+            "~mine"
+        } else {
+            match readable(p, p.q_("f")) {
+                .Some(e) => if p.m.s.type_key(e.type_key) < 0 { "~" } else { e.type_key.clone() },
+                .None => ""
+            }
+        }
+    } else {
+        p.q_("t")
+    }
+    let here: bool = if type_key.is_empty() {
+        base == p.path_in_vault
+    } else {
+        (p.path_in_vault == "/listing" || p.path_in_vault == "/sheet")
+            && (theirs == type_key || (type_key == "~" && p.path_in_vault == "/listing" && theirs.is_empty()))
+    }
+    html"<a href='$where_to' class='$color${
+            if here { " here" } else { "" }
+        }'
+        aria-current='${if here { "page" } else { "false" }}'>${icon_svg(icon)}<span>$name</span></a>"
+}
+
+// ---------------------------------------------------------------- rolls
+
+/// Modifiers for the next roll. The browser adds them to every button that rolls.
+fn roll_modes(p: Page) -> html.Html {
+    html"<div class='modes' id='modes' data-still='1'><div class='switches'><button type='button' data-mode=''
+                class='here' aria-pressed='true'>⸢Normal⸣</button><button type='button' data-mode='better' aria-pressed='false'
+        title='⸢Roll twice and keep the better result⸣'>⸢Advantage⸣</button><button type='button' data-mode='worse'
+        aria-pressed='false' title='⸢Roll twice and keep the worse result⸣'>⸢Disadvantage⸣</button></div><label
+        class='field n'><span>⸢Bonus⸣</span><input type='number' name='bonus' value='0'></label>${
+            only_if(
+                p.who.gm(),
+                html"<label class='tick'><input type='checkbox' name='secret'> ⸢Only I can see it⸣</label>"
+            )
+        }</div>"
+}
+
+fn dice_tray(p: Page) -> html.Html {
+    let r: Vec<html.Html> = []
+    for d in p.m.s.dice {
+        r.push(html"<button type='button' class='tray-die' data-roll='command=roll.free&formula=${urlenc(d)}'
+            title='⸢Roll⸣ $d'>${dice_name(d)}</button>")
+    }
+    html"<section class='frame red tray' id='tray'><h2>${icon_svg("trials")}<span>⸢Dice⸣</span></h2><div
+        class='tray-dice'>$r</div>${roll_modes(p)}<form class='row' data-form='command=roll.free' data-roll='1'
+                data-stays='1'><label class='field wide'><span>⸢Formula⸣</span><input name='formula' placeholder='2d6 + 3'
+        autocomplete='off' required></label><button class='strong'>⸢Roll⸣</button></form></section>"
+}
+
+/// A group of dice that counts successes is called "5 dice", because its formula would tell the reader nothing.
+fn dice_name(f: str) -> str {
+    if !f.starts_with("count(") && !f.starts_with("conta(") { return f.clone() }
+    let i: u64 = 6
+    while i < f.len() && f.byte(i) >= '0' && f.byte(i) <= '9' { i += 1 }
+    if i == 6 { f.clone() } else { "${f[6..i]} ⸢dice⸣" }
+}
+
+fn dice(entries: [yarnbard.model.Dice]) -> html.Html {
+    let r: Vec<html.Html> = []
+    for d in entries { for i in 0..d.values.len() {
+        if r.len() >= 40 { break }
+        let maximum: bool = d.values[i] == (if d.faces == 0 { 1 } else { d.faces })
+        let css_class: str = if !d.kept[i] {
+            "dropped"
+        } else if maximum {
+            "top"
+        } else if d.values[i] == 1 && d.faces > 0 {
+            "one"
+        } else {
+            ""
+        }
+        r.push(html"<i class='rolled-die f${d.faces} $css_class'
+            title='d${if d.faces == 0 { "F" } else { "${d.faces}" }}'>${d.values[i]}</i>")
+    } }
+    html"<span class='rolled-dice'>$r</span>"
+}
+
+/// The last lines of the log. Secret rolls are left out for everyone but the Game Master.
+fn roll_log(p: Page, limit: u64) -> html.Html {
+    let r: Vec<html.Html> = []
+    let i: u64 = p.g.roll_log.len()
+    while i > 0 && r.len() < limit {
+        i -= 1
+        let x = p.g.roll_log[i].clone()
+        if x.is_secret && !p.who.gm() { continue }
+        let against = only_if(p.who.gm() && !x.gm_only.is_empty(), html" <small>${x.gm_only}</small>")
+        r.push(html"<li id='r${x.id}' class='${x.tone}' data-row='${x.id}'
+                data-large='${
+                if x.drawn { "1" } else { "" }
+            }'>${
+                only_if(!x.total.is_empty(), html"<strong class='tot'>${x.total}</strong>")
+            }<div><b>${x.who}</b> <span>${x.text}</span>$against${
+                only_if(x.is_secret, html" <small>⸢(only you)⸣</small>")
+            }${
+                dice(x.dice)
+            }</div></li>")
+    }
+    if r.len() == 0 {
+        return html"<p class='muted'>⸢Rolls and changes to the characters appear here during the game.⸣</p>"
+    }
+    html"<ol class='log roll-log' id='log'>$r</ol>"
+}
+
+/// While a detail is open the undo buttons are not visible, but Ctrl+Z still looks for them in the page.
+fn hidden_undo(p: Page) -> html.Html {
+    if !p.who.gm() { return html"" }
+    html"${
+            only_if(p.recent.len() > 0, html"<button type='button' hidden data-undo='${p.version}'></button>")
+        }${
+            only_if(
+                !p.after.is_empty(),
+                html"<button type='button' hidden data-undo='${p.version}' data-redo='1'></button>"
+            )
+        }"
+}
+
+fn last_change(p: Page) -> html.Html {
+    if !p.who.gm() || (p.recent.len() == 0 && p.after.is_empty()) { return html"" }
+    let others: Vec<html.Html> = []
+    for i in 1..p.recent.len() {
+        others.push(html"<li><button type='button' data-undo='${p.version}' data-howmany='${i + 1}'
+            title='⸢Undo this change and all the more recent ones⸣'>${p.recent[i]}</button></li>")
+    }
+    html"<div class='last'>${
+            only_if(
+                p.recent.len() > 0,
+                html"<p><small>⸢Last change⸣</small>${if p.recent.len() > 0 { p.recent[0].clone() } else { "" }}</p>"
+            )
+        }<div class='row'>${
+            only_if(
+                p.recent.len() > 0,
+                html"<button type='button' data-undo='${p.version}'>⸢Undo this change⸣</button>"
+            )
+        }${
+            only_if(
+                !p.after.is_empty(),
+                html"<button type='button' data-undo='${p.version}' data-redo='1' title='${p.after}'>⸢Redo⸣</button>"
+            )
+        }</div>${
+            only_if(
+                others.len() > 0,
+                html"<details class='others' id='others-edits'><summary>⸢Go further back⸣</summary><p
+                    class='muted'>⸢Click a change to undo it together with everything that came after it.⸣</p><ol
+                    class='simple back'>$others</ol></details>"
+            )
+        }</div>"
+}
+
+// ---------------------------------------------------------------- fields
+
+fn sees_field(p: Page, d: yarnbard.model.Field) -> bool { p.who.gm() || !d.secret }
+
+/// The value of a field, for reading.
+/// A player receives the sheet without secret fields, but computed values must match what the Game Master sees.
+fn unredacted(p: Page, e: yarnbard.model.Entity) -> yarnbard.model.Entity {
+    if p.who.gm() { return e.clone() }
+    let r = e.clone()
+    if p.m.find(e.path_in_vault) is .Some(x) {
+        for v in x.values { if e.get_value(v.0).is_empty() { r.put(v.0, v.1) } }
+    }
+    r
+}
+
+/// A field as it is read.
+fn show_value(p: Page, e: yarnbard.model.Entity, d: yarnbard.model.Field) -> html.Html {
+    match d.kind {
+        "number" | "formula" => {
+            let v = yarnbard.formulas.value(p.m, unredacted(p, e), d.key)
+            if !v.error.is_empty() {
+                return only_if(p.who.gm(), html"<span class='broken' title='${v.error}'>?</span>")
+            }
+            html"${v.val.shown_value()}"
+        },
+        "resource" => {
+            let y = unredacted(p, e)
+            let v = yarnbard.formulas.value(p.m, y, d.key)
+            if !yarnbard.formulas.has_maximum(p.m, y, d.key) { return html"${v.val.shown_value()}" }
+            let x = yarnbard.formulas.value(p.m, y, "${d.key}_max")
+            if !v.error.is_empty() || !x.error.is_empty() {
+                return only_if(p.who.gm(), html"<span class='broken' title='${v.error} ${x.error}'>?</span>")
+            }
+            bar(v.val.whole(), x.val.whole())
+        },
+        "die" => html"d${yarnbard.formulas.value(p.m, e, d.key).val.shown_value()}",
+        "tick" => html"${if e.get_value(d.key) == "true" { "⸢Yes⸣" } else { "⸢No⸣" }}",
+        "bond" | "bonds" => {
+            let r: Vec<html.Html> = []
+            for n in yarnbard.model.linked_names(yarnbard.notes.readable_by(e.get_value(d.key), p.who)) {
+                r.push(chip(p, n))
+            }
+            html"<span class='chips'>$r</span>"
+        },
+        "area" => html"<div class='prose'>${
+                markdown(yarnbard.notes.linkify(yarnbard.notes.readable_by(e.get_value(d.key), p.who), p.notes))
+            }</div>",
+        "listing" => {
+            let r: Vec<html.Html> = []
+            for x in yarnbard.notes.readable_by(e.get_value(d.key), p.who).split("\n") {
+                if !x.trim().is_empty() { r.push(html"<li>${yarnbard.notes.plain_text(x)}</li>") }
+            }
+            html"<ul>$r</ul>"
+        },
+        _ => html"${yarnbard.notes.plain_text(yarnbard.notes.readable_by(e.get_value(d.key), p.who))}",
+    }
+}
+
+/// The name of a linked sheet. If the viewer cannot read it, only the name is shown.
+fn chip(p: Page, name: str) -> html.Html {
+    match readable(p, name) {
+        .Some(e) => {
+            let t = type_of(p, e)
+            html"<button type='button' class='chip ${t.color}'
+                data-side='sheet:${e.path_in_vault}'>${icon_svg(t.icon)}${e.name}</button>"
+        },
+        .None => if p.who.gm() {
+            html"<a class='chip missing' href='/create?name=${urlenc(name)}' title='⸢Does not exist yet⸣'>$name</a>"
+        } else {
+            html"<span class='chip'>$name</span>"
+        },
+    }
+}
+
+fn sheet_or_slot(e: yarnbard.model.Entity, combatant_slot: i64) -> str {
+    if combatant_slot > 0 { "slot=$combatant_slot" } else { "f=${urlenc(e.path_in_vault)}" }
+}
+
+/// The fixed part of a roll such as "1d20 + mod(value)", already computed as "+3". Empty if there is none or if the
+/// value already shows it.
+fn bonus(p: Page, e: yarnbard.model.Entity, d: yarnbard.model.Field) -> str {
+    let f: str = d.roll_expr.trim()
+    let i: u64 = 0
+    while i < f.len() && f.byte(i) >= '0' && f.byte(i) <= '9' { i += 1 }
+    if i >= f.len() || f.byte(i) != 'd' || d.comparison == "<=" { return "" }
+    let j: u64 = i + 1
+    while j < f.len() && f.byte(j) >= '0' && f.byte(j) <= '9' { j += 1 }
+    let rest: str = f[j..f.len()].trim()
+    if j == i + 1 || !(rest.starts_with("+") || rest.starts_with("-")) || rest == "+ value" || rest == "+value" {
+        return ""
+    }
+    let y = unredacted(p, e)
+    let v = yarnbard.formulas.value(p.m, y, d.key)
+    let a = yarnbard.formulas.Scope { me: y }
+    a.locals.push(("value", v.val.clone()))
+    let r = yarnbard.formulas.evaluate(p.m, a, "0 $rest")
+    if !v.error.is_empty() || !r.error.is_empty() { return "" }
+    let n: i64 = r.val.whole()
+    if n < 0 { "−${-n}" } else { "+$n" }
+}
+
+/// A field name that can be tapped to roll, if the field has a roll.
+fn label(
+    p: Page,
+    e: yarnbard.model.Entity,
+    d: yarnbard.model.Field,
+    usable: bool,
+    combatant_slot: i64 = 0
+) -> html.Html {
+    let plus: str = if d.roll_expr.is_empty() { "" } else { bonus(p, e, d) }
+    let roll: bool = usable
+        && (!d.roll_expr.trim().is_empty() || (d.kind == "roll" && !e.get_value(d.key).trim().is_empty()))
+    if roll {
+        html"<button type='button' class='rollable' title='${if d.hint.is_empty() { "" } else { "${d.hint} " }}⸢Roll⸣ ${
+                if d.kind == "roll" { yarnbard.notes.open_part(e.get_value(d.key)) } else { d.roll_expr.clone() }
+            }'
+            data-roll='command=roll.field&${
+                sheet_or_slot(e, combatant_slot)
+            }&field=${d.key}'>${
+                icon_svg("trials")
+            }${d.name}${
+                only_if(!plus.is_empty(), html" <b class='bonus'>$plus</b>")
+            }</button>"
+    } else {
+        html"<span class='field-name'
+            title='${d.hint}'>${d.name}${only_if(!plus.is_empty(), html" <b class='bonus'>$plus</b>")}</span>"
+    }
+}
+
+/// Raises or lowers a resource by a number typed by hand.
+fn adjuster(e: yarnbard.model.Entity, d: yarnbard.model.Field, combatant_slot: i64) -> html.Html {
+    html"<form class='adjust' data-form='command=sheet.delta&${sheet_or_slot(e, combatant_slot)}&field=${d.key}'><button
+        name='toward' value='minus' title='⸢Remove⸣' aria-label='⸢Remove⸣ ${d.name}'>−</button><input type='number'
+                name='amount' min='1' value='1' inputmode='numeric' aria-label='⸢How much⸣'><button name='toward' value='plus'
+
+        title='⸢Add⸣' aria-label='⸢Add⸣ ${d.name}'>+</button></form>"
+}
+
+/// A field that searches sheets by name, without the browser's own dropdown.
+fn name_search(id: str, name: str, type_key: str, prompt: str) -> html.Html {
+    html"<input id='$id' name='$name' data-suggest='$type_key' autocomplete='off' placeholder='$prompt'>"
+}
+
+/// A field as it is written. Every control has an id built from the path and the key, so it keeps the cursor when the
+/// page is refreshed.
+fn field_box(p: Page, e: yarnbard.model.Entity, d: yarnbard.model.Field, writes: bool) -> html.Html {
+    let payload: str = "command=sheet.field&f=${urlenc(e.path_in_vault)}&field=${d.key}"
+    let name = label(p, e, d, writes)
+    let secret = only_if(d.secret, html"<small class='badge bad'>⸢only you⸣</small>")
+    let raw: str = e.get_value(d.key)
+    let id: str = "c:$payload"
+    if d.kind == "title" { return html"<h3 class='wide'>${d.name}</h3>" }
+    if !writes || d.kind == "formula" {
+        let large: bool = yarnbard.model.one_of(["number", "formula", "die"], d.kind)
+        let wide: str = if yarnbard.model.one_of(["area", "resource"], d.kind) || (d.kind == "text" && raw.len() > 60) {
+            "wide"
+        } else if yarnbard.model.one_of(["listing", "bonds", "bond", "text"], d.kind) {
+            "medium"
+        } else {
+            ""
+        }
+        return html"<div id='k:$payload' class='box ${if large { "digit" } else { "" }} $wide'>$name$secret<div
+            class='val'>${show_value(p, e, d)}</div></div>"
+    }
+    match d.kind {
+        "number" => html"<div id='k:$payload' class='box digit'>$name$secret<input id='$id' type='number' step='any'
+            aria-label='${d.name}' data-field='$payload' value='$raw' placeholder='0'></div>",
+        "resource" => html"<div id='k:$payload' class='box wide resource-box'>$name$secret<div
+            class='val'>${show_value(p, e, d)}${adjuster(e, d, 0)}</div></div>",
+        "roll" => html"<div id='k:$payload' class='box'>$name$secret<input id='$id' aria-label='${d.name}'
+                data-field='$payload' value='$raw' placeholder='1d8 + 2' autocomplete='off'></div>",
+        "die" => {
+            let v: Vec<(str, str)> = []
+            for x in ["4", "6", "8", "10", "12", "20"] { v.push((x.clone(), "d$x")) }
+            html"<div id='k:$payload'
+                class='box'>$name$secret${choice(payload, "", if raw.is_empty() { "6" } else { raw.clone() }, v)}</div>"
+        },
+        "choice" => {
+            let v: Vec<(str, str)> = [("", "⸢None⸣")]
+            for x in d.choices { v.push((x.clone(), x.clone())) }
+            let m = menu(
+                "id='c:${escaped(payload)}' data-field='${escaped(payload)}' aria-label='${escaped(d.name)}'",
+                v,
+                raw
+            )
+            html"<div id='k:$payload' class='box${if d.roll_expr.is_empty() { "" } else { " in-row" }}'>$name$secret<div
+                class='field with-menu'>$m</div></div>"
+        },
+        "tick" => html"<div id='k:$payload' class='box'>${checkbox(payload, d.name, raw == "true")}$secret</div>",
+        "area" => {
+            // A player only edits the part they can read. The server puts the rest back in place.
+            if !p.who.gm() {
+                raw = yarnbard.notes.split_hidden((p.m.find(e.path_in_vault) ?? e.clone()).get_value(d.key)).0
+            }
+            html"<div id='k:$payload' class='box wide'>$name$secret<textarea id='$id' rows='3' aria-label='${d.name}'
+                data-field='$payload' data-was='1' data-connect='1'>$raw</textarea></div>"
+        },
+        "listing" => html"<div id='k:$payload' class='box medium'>$name$secret<textarea id='$id' rows='2'
+            aria-label='${d.name}' data-field='$payload' data-was='1'
+            placeholder='⸢One entry per line⸣'>$raw</textarea></div>",
+        "bond" => {
+            let names: Vec<str> = yarnbard.model.linked_names(raw)
+            if names.len() > 0 {
+                return html"<div id='k:$payload' class='box medium'>$name$secret<div
+                    class='val chips'>${chip(p, names[0])}<button type='button' class='remove'
+                data-command='$payload&value=' aria-label='⸢Remove⸣ ${names[0]}'>×</button></div></div>"
+            }
+            html"<div id='k:$payload' class='box medium'>$name$secret<form
+                data-form='$payload'>${name_search("l:${d.key}", "value", d.toward, "⸢Write a name⸣")}</form></div>"
+        },
+        "bonds" => {
+            let r: Vec<html.Html> = []
+            for n in yarnbard.model.linked_names(raw) {
+                r.push(html"<span class='joined'>${chip(p, n)}<button type='button' class='remove'
+                data-command='command=sheet.detach&f=${urlenc(e.path_in_vault)}&field=${d.key}&value=${urlenc(n)}'
+                    aria-label='⸢Remove⸣ $n'>×</button></span>")
+            }
+            html"<div id='k:$payload' class='box medium'>$name$secret<div class='val chips'>$r</div><form
+                data-form='command=sheet.attach&f=${urlenc(e.path_in_vault)}&field=${d.key}'
+                data-anchor='1'>${name_search("l:${d.key}", "value", d.toward, "⸢Add⸣")}</form></div>"
+        },
+        _ => html"<div id='k:$payload' class='box ${if raw.len() > 34 { "wide" } else { "medium" }}'>$name$secret<input
+            id='$id' aria-label='${d.name}' data-field='$payload' value='$raw' autocomplete='off'></div>",
+    }
+}
+
+fn sections(t: yarnbard.model.SheetType) -> Vec<str> {
+    let r: Vec<str> = []
+    for c in t.fields { if !r.contains(c.section) { r.push(c.section.clone()) } }
+    r
+}
+
+/// Above this number of fields a section starts closed.
+const TOO_MANY: u64 = 8
+
+/// The fields of a sheet, grouped by section.
+fn sheet_body(p: Page, e: yarnbard.model.Entity, writes: bool) -> html.Html {
+    let t = type_of(p, e)
+    let r: Vec<html.Html> = []
+    for s in sections(t) {
+        let c: Vec<html.Html> = []
+        for d in t.fields {
+            if d.section == s
+                && sees_field(p, d)
+                && (writes || d.kind == "formula" || d.kind == "resource" || !e.get_value(d.key).is_empty()) {
+                c.push(field_box(p, e, d, writes))
+            }
+        }
+        if c.len() == 0 { continue }
+        let lines: i64 = 0
+        let digits: i64 = 0
+        for d in t.fields {
+            if d.section == s {
+                if d.kind == "choice" && !d.roll_expr.is_empty() { lines += 1 }
+                if d.kind == "number" || d.kind == "formula" { digits += 1 }
+            }
+        }
+        let layout: str =
+            if lines > 2 { " rows" } else if digits >= c.len().to_i64() - 1 && c.len() > 3 { " dense" } else { "" }
+        let inner = html"<div class='boxes$layout'>$c</div>"
+        // Long sections stay closed. The browser remembers which ones were opened.
+        r.push(if c.len() > TOO_MANY {
+            html"<details class='section fold' data-fold='${t.key}:$s'><summary><h2>$s</h2><small>${c.len()} ⸢entries⸣</small></summary>$inner</details>"
+        } else {
+            html"<section class='section'><h2>$s</h2>$inner</section>"
+        })
+    }
+    html"$r"
+}
+
+/// The Markdown body, with links turned into buttons that open a preview.
+fn note_text(p: Page, body: str) -> html.Html {
+    let rendered_m = markdown(yarnbard.notes.linkify(body, p.notes))
+    let h: str = rendered_m.as_str().to_owned().replace("<blockquote>\n<p>[!secret", "<blockquote>\n<p>[!segreto").replace(
+        "<blockquote>\n<p>[!segreto]",
+        "<blockquote class=\"secret\">\n<p><strong>⸢Secret⸣</strong><br>"
+    ).replace("<blockquote>\n<p>[!info]", "<blockquote class=\"info\">\n<p>")
+    let opens_with: str = "<blockquote>\n<p>[!segreto|"
+    while true {
+        let a: u64 = h.find_from(opens_with, 0) ?? h.len()
+        let z: u64 = h.find_from("]", a) ?? h.len()
+        if a >= h.len() || z >= h.len() { break }
+        h = "${h[0..a]}<blockquote class=\"secret\">\n<p><strong>⸢Secret for {}⸱${h[a + opens_with.len()..z]}⸣</strong><br>${h[z + 1..h.len()]}"
+    }
+    html.Html.raw_trusted(h)
+}
+
+// ---------------------------------------------------------------- actions
+
+/// The action buttons of a sheet. `combatant_slot` is set when the sheet is in the scene.
+fn actions(p: Page, e: yarnbard.model.Entity, combatant_slot: i64) -> html.Html {
+    let t = type_of(p, e)
+    let r: Vec<html.Html> = []
+    for z in t.actions {
+        if z.per.is_empty() { r.push(command_menu(p, e, combatant_slot, z, "")) } else {
+            for n in yarnbard.model.linked_names(yarnbard.notes.open_part(e.get_value(z.per))) {
+                if p.m.find(n) is .Some(_) { r.push(command_menu(p, e, combatant_slot, z, n)) }
+            }
+        }
+    }
+    if r.len() == 0 { return html"" }
+    html"<div class='commands'><div class='btns'>$r</div></div>"
+}
+
+/// An action of a combatant: targets, modifiers and the button that rolls.
+fn command_menu(
+    p: Page,
+    e: yarnbard.model.Entity,
+    combatant_slot: i64,
+    z: yarnbard.model.Action,
+    entry: str
+) -> html.Html {
+    if !z.when.trim().is_empty() {
+        let v = yarnbard.formulas.evaluate(
+            p.m,
+            yarnbard.formulas.Scope { me: e.clone(), entry: p.m.find(entry) },
+            z.when
+        )
+        if v.error.is_empty() && !v.val.is_true() { return html"" }
+    }
+    let name: str = if entry.is_empty() { z.name.clone() } else { entry.clone() }
+    let payload: str = "command=roll.action&${sheet_or_slot(e, combatant_slot)}&action=${z.id}&entry=${urlenc(entry)}"
+    let cost: str = ""
+    if !z.cost_field.is_empty() {
+        let a = yarnbard.formulas.Scope { me: e.clone(), entry: p.m.find(entry) }
+        let v = yarnbard.formulas.evaluate(p.m, a, z.cost)
+        let from: str = (yarnbard.play.definition(
+            p.m.s,
+            e.type_key,
+            yarnbard.play.consume(p.m, a, z)
+        ) ?? yarnbard.model.Field {}).name
+        if v.error.is_empty() && v.val.whole() != 0 && !from.is_empty() {
+            cost = "⸢Uses {} from \"{}\".⸱${v.val.whole()}⸱${from}⸣"
+        }
+    }
+    let explain: str = "${z.text} $cost".trim()
+    if !yarnbard.play.wants_target(p.m, e.type_key, z) {
+        return html"<button type='button' class='command-button' data-roll='$payload'
+            title='${z.name}. $explain'>${icon_svg(z.icon)}<span>$name</span></button>"
+    }
+    let b: Vec<html.Html> = []
+    let enemies: Vec<i64> = []
+    let mine: bool = e.type_key.is_empty()
+    let role: str = type_of(p, e).role
+    // The others first, then the companions.
+    for lap in 0..2 { for x in p.g.scene {
+        if x.id == combatant_slot && z.target == "target" && z.toward == "subtracts" { continue }
+        let another: bool = type_of(p, p.m.find(x.path_in_vault) ?? yarnbard.model.Entity {}).role != role || mine
+        let first: bool = if z.toward == "adds" { !another } else { another }
+        if first != (lap == 0) { continue }
+        let down: bool = yarnbard.play.is_down(p.m, yarnbard.play.combatant_sheet(p.m, x))
+        if first && (!down || z.toward == "adds") { enemies.push(x.id) }
+        b.push(html"<label class='target' id='b-$combatant_slot-${z.id}-${urlenc(entry)}-${x.id}'><input type='checkbox'
+                name='target' value='${x.id}'><span>${x.name}${
+                only_if(down, html" <small>⸢(down)⸣</small>")
+            }</span></label>")
+    } }
+    // When only one target makes sense it is already selected.
+    if enemies.len() == 1 {
+        for i in 0..b.len() {
+            b[i] = html.Html.raw_trusted(b[i].as_str().to_owned().replace("value='${
+                enemies[0]
+            }'>", "value='${
+                enemies[0]
+            }' checked>").replace(
+                "value=\"${enemies[0]}\">",
+                "value=\"${enemies[0]}\" checked>"
+            ))
+        }
+    }
+    if b.len() == 0 {
+        return html"<button type='button' class='command-button' disabled
+            title='⸢You need a target in the scene⸣'>${icon_svg(z.icon)}<span>$name</span></button>"
+    }
+    html"<details class='command' id='az-$combatant_slot-${z.id}-${urlenc(entry)}'><summary>${icon_svg(z.icon)}<span>$name</span></summary><form
+        data-form='$payload' data-roll='1'>${only_if(!explain.is_empty(), html"<p class='muted'>$explain</p>")}<fieldset
+        class='targets'><legend>⸢On whom?⸣</legend><div>$b</div></fieldset><button
+        class='strong'>${if z.roll_expr.trim().is_empty() { "⸢Use⸣" } else { "⸢Roll⸣" }}</button></form></details>"
+}
+
+// ---------------------------------------------------------------- table
+
+fn highlights(p: Page, e: yarnbard.model.Entity, can_read: bool) -> html.Html {
+    let r: Vec<html.Html> = []
+    let bars: Vec<html.Html> = []
+    if can_read { for d in type_of(p, e).fields {
+        if !d.highlighted || !sees_field(p, d) { continue }
+        if d.kind == "resource" {
+            bars.push(html"<div class='resource'><small>${d.name}</small>${show_value(p, e, d)}</div>")
+        } else if !yarnbard.model.one_of(["area", "listing", "bonds", "title"], d.kind)
+            && (d.kind == "formula" || !e.get_value(d.key).is_empty()) {
+            r.push(html"<i><b>${show_value(p, e, d)}</b> ${d.name}</i>")
+        }
+    } }
+    html"<div class='bars'>$bars</div><div class='digits'>$r</div>"
+}
+
+/// A resource in a few digits, for example 2 on 3.
+fn remaining_text(p: Page, view: yarnbard.model.Entity, d: yarnbard.model.Field) -> str {
+    let e = unredacted(p, view)
+    let v = yarnbard.formulas.value(p.m, e, d.key)
+    if !v.error.is_empty() { return "" }
+    if !yarnbard.formulas.has_maximum(p.m, e, d.key) { return v.val.shown_value() }
+    let x = yarnbard.formulas.value(p.m, e, "${d.key}_max")
+    if x.error.is_empty() { "${v.val.shown_value()} ⸢on⸣ ${x.val.shown_value()}" } else { v.val.shown_value() }
+}
+
+/// A card in the scene. The browser finds the opponents through `data-role`.
+fn combatant(p: Page, i: u64) -> html.Html {
+    let x = p.g.scene[i].clone()
+    let e = yarnbard.play.combatant_sheet(p.m, x)
+    let t = type_of(p, e)
+    let base = p.m.find(x.path_in_vault) ?? yarnbard.model.Entity {}
+    let can_read: bool = yarnbard.notes.can_read(base, p.who)
+    let usable: bool = yarnbard.notes.can_write(base, p.who) && (p.who.gm() || !x.is_copy)
+    let now: bool = p.g.round > 0 && p.g.turn == i.to_i64()
+    let down: bool = yarnbard.play.is_down(p.m, e)
+    let mine: bool = !p.who.sheet.is_empty() && x.path_in_vault == p.who.sheet && !x.is_copy
+    let conditions: Vec<html.Html> = []
+    for y in x.conditions {
+        let amount: str = if y.round == 0 {
+            ""
+        } else if y.round == 1 {
+            "⸢, one more turn⸣"
+        } else {
+            "⸢, {} more turns⸱${y.round}⸣"
+        }
+        conditions.push(html"<span class='badge state'>${y.name}$amount${
+                only_if(
+                    p.who.gm(),
+                    html"<button type='button' class='remove'
+                data-command='command=scene.heal&id=${x.id}&name=${urlenc(y.name)}'
+                        aria-label='⸢Remove⸣ ${y.name}'>×</button>"
+                )
+            }</span>")
+    }
+    let badges = only_if(
+        down || mine || conditions.len() > 0,
+        html"<div class='signs'>${
+                only_if(
+                    mine,
+                    html"<span class='badge good'>${if now { "⸢Your turn⸣" } else { "⸢Your character⸣" }}</span>"
+                )
+            }${only_if(down, html"<span class='badge down'>⸢Down⸣</span>")}$conditions${
+                only_if(
+                    down && x.is_copy && p.who.gm(),
+                    action("command=scene.remove&id=${x.id}", "⸢Leave the scene⸣", "small")
+                )
+            }</div>"
+    )
+    let adjusters: Vec<html.Html> = []
+    let rolls: Vec<html.Html> = []
+    if usable {
+        for d in t.fields {
+            if d.kind == "resource" && sees_field(p, d) {
+                adjusters.push(html"<div class='adjuster'><small>${d.name} <b>${remaining_text(p, e, d)}</b></small>${adjuster(e, d, x.id)}</div>")
+            }
+            if (!d.roll_expr.trim().is_empty() || d.kind == "roll") && sees_field(p, d) {
+                rolls.push(label(p, e, d, true, x.id))
+            }
+        }
+    }
+    let gm = only_if(
+        p.who.gm(),
+        html"<div
+            class='row commands-gm'>${
+                only_if(!now, action("command=scene.touch&id=${x.id}", "⸢Take the turn now⸣", "small"))
+            }<label
+            class='field n'><span>⸢Initiative⸣</span><input id='init-${x.id}' type='number'
+                data-field='command=scene.init&id=${x.id}'
+            value='${x.init_score}'></label>${
+                action("command=scene.remove&id=${x.id}", "⸢Leave the scene⸣", "small")
+            }</div><form
+            class='row condition' data-form='command=scene.state&id=${x.id}'><label class='field'><span>⸢Condition⸣</span><input
+            name='name' required placeholder='⸢Poisoned⸣' autocomplete='off'></label><label class='field n'><span>⸢Turns⸣</span><input
+            type='number' name='round' min='0' max='99' placeholder='∞'
+            title='⸢Leave empty if it lasts until you remove it⸣'></label><button>⸢Add⸣</button></form>"
+    )
+    html"<li
+        class='fighter ${t.color}${
+            if now { " now" } else { "" }
+        }${
+            if down { " down" } else { "" }
+        }${
+            if mine { " mine" } else { "" }
+        }'
+        id='slot-${x.id}' data-role='${t.role}'><div
+        class='fighter-head'>${portrait(if can_read { e } else { yarnbard.model.Entity {} }, t.icon, t.color)}<div
+        class='who'>${
+            if can_read {
+                html"<button type='button' class='open name' data-side='sheet:${x.path_in_vault}'>${x.name}</button>"
+            } else {
+                html"<b class='name'>${x.name}</b>"
+            }
+        }$badges${
+            highlights(p, e, can_read)
+        }</div></div>${
+            only_if(usable && (now || p.g.round == 0 || !p.who.gm()), actions(p, e, x.id))
+        }${
+            only_if(
+                usable,
+                html"<details class='others' id='others-${x.id}'><summary>⸢Values and other rolls⸣</summary><div
+                    class='adjusters'>$adjusters</div><div class='field-rolls'>$rolls</div>$gm</details>"
+            )
+        }</li>"
+}
+
+/// What is still missing before playing, for those who start from an empty world. It disappears once everything is
+/// there.
+fn first_steps(p: Page) -> html.Html {
+    let hero: str = ""
+    let enemy: bool = false
+    let blow: bool = false
+    let heroes: bool = false
+    let monsters: bool = false
+    for t in p.m.s.types {
+        if t.role == "hero" && hero.is_empty() { hero = t.key.clone() }
+        if t.role == "opponent" { for x in t.fields { if x.kind == "resource" { enemy = true } } }
+        for z in t.actions { if !z.effect.is_empty() && !z.over.is_empty() { blow = true } }
+    }
+    for e in p.notes {
+        let r: str = type_of(p, e).role
+        if r == "hero" { heroes = true }
+        if r == "opponent" { monsters = true }
+    }
+    let entries: [(bool, str, str, str); 5] = [
+        (
+            !hero.is_empty(),
+            "/builder",
+            "⸢Create the template for heroes⸣",
+            "⸢This is the sheet you will give to the players, with the Hero role and the fields your game needs.⸣"
+        ),
+        (
+            enemy,
+            "/builder",
+            "⸢Create the template for opponents⸣",
+            "⸢With the Opponent role and a resource, for example hit points, each copy will have its own health.⸣"
+        ),
+        (
+            blow,
+            if hero.is_empty() { "/builder" } else { "/builder?t=$hero&s=actions" },
+            "⸢Add an action⸣",
+            "⸢An attack rolls the dice and takes the hit points away from the target by itself.⸣"
+        ),
+        (
+            heroes && monsters,
+            "/create",
+            "⸢Write a hero and an opponent⸣",
+            "⸢Two sheets are enough to try the first fight.⸣"
+        ),
+        (
+            p.g.players.len() > 0,
+            "/world",
+            "⸢Invite the players⸣",
+            "⸢Everyone gets a link and finds their sheet ready.⸣"
+        ),
+    ]
+    let r: Vec<html.Html> = []
+    let still_missing: bool = false
+    for v in entries {
+        if !v.0 { still_missing = true }
+        r.push(html"<li class='${if v.0 { "done" } else { "" }}'><a href='${v.1}'><b>${v.2}</b></a><span>${v.3}</span></li>")
+    }
+    let done_count: i64 = 0
+    let next_one: str = ""
+    for v in entries { if v.0 { done_count += 1 } else if next_one.is_empty() { next_one = v.2.clone() } }
+    only_if(
+        still_missing,
+        folded_card(
+            "first-steps",
+            "⸢Getting ready to play⸣",
+            html"<ol class='first-steps'>$r</ol><p class='muted'>⸢If you would rather see how it works first, the⸣ <a
+                href='/guide'>⸢guide⸣</a> ⸢has a tour that takes you through the real pages of the app.⸣</p>",
+            "ochre",
+            "reminder",
+            "${if done_count == 0 { "⸢There are five things to prepare⸣" } else if done_count == 1 { "⸢You have done one step out of 5⸣" } else { "⸢You have done {} steps out of 5⸱${done_count}⸣" }}${if done_count == 0 { "⸢, and the next one is \"{}\".⸱$next_one⸣" } else { "⸢, and the next one is \"{}\".⸱$next_one⸣" }}"
+        )
+    )
+}
+
+/// The table. The shared screen uses it too, with fewer controls.
+pub fn home(p: Page) -> html.Html {
+    let gm: bool = p.who.gm()
+    let turns: Vec<html.Html> = []
+    let c: Vec<html.Html> = []
+    let mine: Vec<html.Html> = []
+    // Whoever has the turn is on top, and the others follow in the order of the next turns.
+    for k in 0..p.g.scene.len() {
+        let i: u64 = if p.g.round > 0 { (k + p.g.turn.to_u64()) % p.g.scene.len() } else { k }
+        // Players always find their own character first, since the strip at the top already shows the turn order.
+        if !p.who.sheet.is_empty() && p.g.scene[i].path_in_vault == p.who.sheet && !p.g.scene[i].is_copy {
+            mine.push(combatant(p, i))
+        } else {
+            c.push(combatant(p, i))
+        }
+        let x = p.g.scene[k].clone()
+        let base = p.m.find(x.path_in_vault) ?? yarnbard.model.Entity {}
+        let t = type_of(p, base)
+        turns.push(html"<li
+            class='${t.color}${
+                if p.g.turn == k.to_i64() { " now" } else { "" }
+            }${
+                if yarnbard.play.is_down(p.m, yarnbard.play.combatant_sheet(p.m, x)) { " done" } else { "" }
+            }'><button
+            type='button' data-sheet='slot-${x.id}' title='${x.name}'>${
+                portrait(
+                    if yarnbard.notes.can_read(base, p.who) { base } else { yarnbard.model.Entity {} },
+                    t.icon,
+                    t.color
+                )
+            }<small>${x.name}</small></button></li>")
+    }
+    let turn_bar = only_if(
+        p.g.round > 0 && p.g.scene.len() > 0,
+        html"<div class='turns'><b>⸢Round⸣ ${p.g.round}</b><ol>$turns</ol>${only_if(gm, action("command=scene.next", "⸢Next⸣", "strong"))}</div>"
+    )
+    let heroes: Vec<html.Html> = []
+    let entries: Vec<(str, str)> = []
+    let still_missing: str = ""
+    for e in p.notes {
+        let t = type_of(p, e)
+        if !t.role.is_empty() { entries.push((e.name.clone(), t.name.clone())) }
+        if t.role == "hero" {
+            let already: bool = false
+            for x in p.g.scene { if x.path_in_vault == e.path_in_vault { already = true } }
+            if !already { still_missing.push("&who=${urlenc(e.name)}") }
+        }
+    }
+    if gm && !still_missing.is_empty() {
+        heroes.push(action("command=scene.put$still_missing", "⸢Bring in the heroes⸣"))
+    }
+    let put = only_if(
+        gm,
+        html"<form class='enter' data-form='command=scene.put'>${
+                names_field("scene", "who", "⸢Who enters the scene?⸣", "⸢Write a name and press Enter⸣", entries)
+            }<div class='row'><label class='field n'><span>⸢Copies⸣</span><input type='number' name='howmany' value='1'
+                min='1' max='20'></label><button class='strong'>⸢Bring in⸣</button>$heroes${
+                only_if(
+                    p.g.scene.len() > 0,
+                    html"${
+                            action(
+                                "command=scene.initiative",
+                                "⸢Initiative⸣",
+                                "",
+                                "⸢Roll initiative for everyone and start the turns⸣"
+                            )
+                        }${
+                            confirmed_action(
+                                "command=scene.end",
+                                "⸢End scene⸣",
+                                "⸢Do you want to remove everyone from the scene? The sheets stay where they are, and you can go back with Undo.⸣",
+                                "small"
+                            )
+                        }"
+                )
+            }</div></form>"
+    )
+    let blank = only_if(
+        p.g.scene.len() == 0,
+        html"<p class='muted'>${
+                if gm {
+                    "⸢The scene is empty. When you bring in the heroes and the opponents, you will see their sheets here, with the actions to use.⸣"
+                } else {
+                    "⸢The scene is still empty.⸣"
+                }
+            }</p>"
+    )
+    let clocks: Vec<html.Html> = []
+    for o in p.g.clocks {
+        if gm || o.visible {
+            clocks.push(html"<li class='${if o.visible { "" } else { "secret" }}'>${clock_card(o)}<div><b>${o.name}</b>${
+                    only_if(
+                        gm,
+                        html"<div
+                            class='row'>${action("command=clock.shift&id=${o.id}&delta=-1", "−", "step", "⸢Remove a segment⸣")}${action("command=clock.shift&id=${o.id}&delta=1", "+", "step", "⸢Fill a segment⸣")}</div><div
+                            class='row'>${
+                                action(
+                                    "command=clock.visible&id=${o.id}",
+                                    if o.visible { "⸢Hide⸣" } else { "⸢Show⸣" },
+                                    "small"
+                                )
+                            }${action("command=clock.remove&id=${o.id}", "⸢Delete⸣", "small")}</div>"
+                    )
+                }</div></li>")
+        }
+    }
+    let new_clock = only_if(
+        gm,
+        html"<details class='others' id='new-clock'><summary>⸢New clock⸣</summary><form data-form='command=clock.new'><label
+            class='field'><span>⸢What it counts⸣</span><input name='name' required
+
+            placeholder='⸢The guards arrive⸣'></label><div class='row'><label class='field n'><span>⸢Segments⸣</span><input
+            type='number' name='sections' value='6' min='2' max='12'></label><label class='tick'><input
+            type='checkbox'
+                name='hidden'> ⸢Hidden⸣</label><button>⸢Add⸣</button></div></form></details>"
+    )
+    let time_left = only_if(
+        gm || clocks.len() > 0,
+        panel("⸢Clocks⸣", html"<ul class='clocks'>$clocks</ul>$new_clock", "ochre", "clock")
+    )
+    let start = only_if(gm && p.g.scene.len() == 0, first_steps(p))
+    html"$start$turn_bar<div class='table'><section class='scene red'><header
+        class='title'>${icon_svg("table", "large")}<div><h1>⸢In the scene⸣</h1></div></header>$put$blank<ul
+        class='battlefield'>$mine$c</ul></section><div
+        class='bench'>${only_if(p.who.role != "screen", dice_tray(p))}$time_left${
+            only_if(
+                p.who.role == "screen",
+                html"<section class='frame'><h2><span>⸢Event stack⸣</span></h2>${roll_log(p, 8)}</section>"
+            )
+        }</div></div>"
+}
+
+/// The page for a TV or a projector, which nobody can click.
+pub fn screen(p: Page) -> html.Html { html"<h1>${p.m.s.name}</h1>${home(p)}" }
+
+// ---------------------------------------------------------------- lists
+
+fn card(p: Page, e: yarnbard.model.Entity, choice: str) -> html.Html {
+    let t = type_of(p, e)
+    html"<button type='button'
+                class='card ${t.color}${if choice == "sheet:${e.path_in_vault}" { " choice" } else { "" }}'
+        data-side='sheet:${e.path_in_vault}'><small>${t.name}${
+            only_if(p.who.gm() && !e.visible, html" <em>⸢hidden from the players⸣</em>")
+        }</small><strong>${e.name}</strong>${
+            if e.image.is_empty() { icon_svg(t.icon) } else { portrait(e, t.icon, t.color) }
+        }<span
+        class='recap'>${yarnbard.notes.excerpt(e.body)}</span>${highlights(p, e, true)}</button>"
+}
+
+const PER_PAGE: u64 = 36
+
+/// The sheets of one type, with search and pages.
+pub fn sheet_list(p: Page) -> html.Html {
+    let i: i64 = p.m.s.type_key(p.q_("t"))
+    let t = if i < 0 {
+        yarnbard.model.SheetType {
+            name: "⸢Note⸣",
+            plural: "⸢Other notes⸣",
+            icon: "note",
+            color: "purple",
+            descr: "⸢The notes that do not belong to any template.⸣"
+        }
+    } else {
+        p.m.s.types[i.to_u64()].clone()
+    }
+    let searched: str = lowercased(p.q_("c").trim())
+    let found_all: Vec<yarnbard.model.Entity> = []
+    for e in p.notes {
+        if (if i < 0 { p.m.s.type_key(e.type_key) < 0 } else { e.type_key == t.key })
+            && (searched.is_empty() || lowercased(e.name).contains(searched) || lowercased(e.body).contains(searched)) {
+            found_all.push(e.clone())
+        }
+    }
+    let pages: u64 = if found_all.len() == 0 { 1 } else { (found_all.len() + PER_PAGE - 1) / PER_PAGE }
+    let n: u64 = yarnbard.model.parse_number(p.q, "n", 1, 1, pages.to_i64()).to_u64()
+    let r: Vec<html.Html> = []
+    for k in (n - 1) * PER_PAGE..n * PER_PAGE { if k < found_all.len() { r.push(card(p, found_all[k], p.q_("d"))) } }
+    let numbers: Vec<html.Html> = []
+    if pages > 1 {
+        for k in 1..pages + 1 {
+            numbers.push(html"<button type='button' class='${if k == n { "here" } else { "" }}' data-q='n=$k'>$k</button>")
+        }
+    }
+    let may: bool = i >= 0 && p.who.role != "screen"
+    let buttons = only_if(
+        may,
+        html"<p class='row'><a class='button strong'
+            href='/create?type=${t.key}'>+ ${t.name}</a>${
+                action("command=sheet.new&type=${t.key}&random=yes", "⸢Create at random⸣")
+            }${
+                only_if(p.who.gm(), html"<a href='/builder?t=${t.key}'>⸢Change the template⸣</a>")
+            }</p>"
+    )
+    let nothing: str = if searched.is_empty() {
+        if !p.who.gm() {
+            "⸢There is nothing here that you can read. Sheets appear when the Game Master makes them visible.⸣"
+        } else if i < 0 {
+            "⸢You have not written any notes of this type yet.⸣"
+        } else {
+            "⸢You have not written any sheets of this type yet. You can create one with the button above, or let one be made at random.⸣"
+        }
+    } else {
+        "⸢No results.⸣"
+    }
+    html"${
+            page_head(
+                t.icon,
+                t.plural,
+                html"${only_if(!t.descr.is_empty(), html"<p class='subtitle'>${t.descr}</p>")}$buttons"
+            )
+        }<div class='lookup'><input type='search' id='search-listing' data-text-q='c' value='${p.q_("c")}'
+        placeholder='⸢Search⸣' aria-label='⸢Search in⸣ ${t.plural}'><span
+        class='muted'>${found_all.len()} ⸢in total⸣</span></div>${
+            if r.len() == 0 { html"<p class='muted'>$nothing</p>" } else { html"<div class='cards'>$r</div>" }
+        }<div class='pages'>$numbers</div>"
+}
+
+/// One sheet, or its text editor when the address contains `write=1`.
+pub fn sheet(p: Page) -> html.Html {
+    let .Some(e) = readable(p, p.q_("f")) else {
+        return html"<h1>⸢Sheet not found⸣</h1><p>⸢This sheet no longer exists, or the Game Master has not made it visible yet.⸣</p>"
+    }
+    let t = type_of(p, e)
+    let writes: bool = yarnbard.notes.can_write(e, p.who)
+    if writes && p.q_("write") == "1" {
+        let is_mine = e.clone()
+        if !p.who.gm() { is_mine.body = yarnbard.notes.split_hidden((p.m.find(e.path_in_vault) ?? e.clone()).body).0 }
+        return write(is_mine, t, p.who.gm())
+    }
+    let img = only_if(
+        writes,
+        html"<label class='button small-b'>⸢Picture⸣<input type='file' accept='image/png,image/jpeg,image/webp'
+                data-upload='sheet' data-id='${e.path_in_vault}'></label>"
+    )
+    let name = if writes {
+        html"<textarea rows='1'
+                class='one-row name-sheet${
+                if e.name.len() > 22 { " longest" } else if e.name.len() > 13 { " long" } else { "" }
+            }'
+            id='name:${e.path_in_vault}' data-field='command=sheet.name&f=${urlenc(e.path_in_vault)}'
+            aria-label='⸢Name⸣' autocomplete='off' spellcheck='false'>${e.name}</textarea>"
+    } else {
+        html"<h1>${e.name}</h1>"
+    }
+    let empty: bool = e.body.trim().is_empty()
+    let text = html"<section class='section'><h2>⸢Notes⸣</h2>${
+            if empty {
+                html"<p class='muted'>${if writes { "⸢No text yet.⸣" } else { "" }}</p>"
+            } else {
+                html"<div class='prose'>${note_text(p, e.body)}</div>"
+            }
+        }${
+            only_if(
+                writes,
+                html"<p><a class='button' href='/sheet?f=${urlenc(e.path_in_vault)}&write=1'>⸢Write⸣</a></p>"
+            )
+        }</section>"
+    html"<header class='head'>${portrait(e, t.icon, t.color)}<div class='who'><p class='crumbs'><a
+        href='/listing?t=${t.key}'>${t.plural}</a></p>$name<div class='row'>$img${
+            only_if(
+                writes && t.fields.len() > 0,
+                action(
+                    "command=sheet.random&f=${urlenc(e.path_in_vault)}",
+                    "⸢Fill in the empty fields⸣",
+                    "small",
+                    "⸢Rolls the starting values and draws the choices of the fields you have not filled in yet⸣"
+                )
+            )
+        }${
+            only_if(
+                p.who.gm() && t.fields.len() > 0,
+                confirmed_action(
+                    "command=sheet.random&everything=1&f=${urlenc(e.path_in_vault)}",
+                    "⸢Reroll everything⸣",
+                    "⸢The scores, the choices and the links of \"{}\" will be replaced with random ones, and the resources will go back to their maximum. Is that all right?⸱${e.name}⸣",
+                    "small"
+                )
+            )
+        }</div></div></header>${sheet_body(p, e, writes)}${only_if(!empty || writes, text)}"
+}
+
+/// The text editor, the same for every sheet.
+fn write(e: yarnbard.model.Entity, t: yarnbard.model.SheetType, gm: bool) -> html.Html {
+    html"<div class='paper' data-still='1' id='paper'><p class='crumbs'><a
+        href='/listing?t=${t.key}'>${t.plural}</a></p><h1>${e.name}</h1><form id='editor' data-note='${e.path_in_vault}'
+                data-base='${yarnbard.notes.fingerprint(e.body)}'><div class='tools'><button type='button'
+                data-sign='title'>⸢Title⸣</button><button type='button' data-sign='bold'><b>⸢Bold⸣</b></button><button
+        type='button' data-sign='italic'><i>⸢Italic⸣</i></button><button type='button'
+                data-sign='listing'>⸢List⸣</button><button type='button' data-sign='quote'>⸢Quote⸣</button><button type='button'
+                data-sign='link'>⸢Connect⸣</button>${
+            only_if(gm, html"<button type='button' data-sign='secret'>⸢Secret⸣</button>")
+        }<label
+        class='button'>⸢Picture⸣<input type='file' accept='image/png,image/jpeg,image/webp' data-paste='1'></label><button
+        type='button' data-sign='quiet'>⸢Text only⸣</button><span class='space'></span><button
+        class='strong'>⸢Done⸣</button></div><div class='mismatch' hidden><p>⸢Somebody else changed this text while you were writing.⸣</p><button
+        type='button' data-keep='mine'>⸢Keep my version⸣</button> <button type='button'
+                data-keep='other'>⸢Take the other one⸣</button></div><div class='card'><pre aria-hidden='true'></pre><textarea
+        name='text' spellcheck='true' placeholder='⸢Write here. With [[ you link another sheet.⸣' aria-label='⸢Text⸣'>
+${e.body}</textarea></div><ul class='suggested' hidden></ul><footer><span class='tally'></span><span class='outcome'
+        role='status'></span></footer></form></div>"
+}
+
+/// The form for a new sheet.
+pub fn create(p: Page) -> html.Html {
+    let chosen: str = p.q_("type")
+    let r: Vec<html.Html> = []
+    for i in 0..p.m.s.types.len() {
+        let t = p.m.s.types[i].clone()
+        let inner = html"<span class='${t.color}'>${icon_svg(t.icon)}<b>${t.name}</b>${t.descr}</span>"
+        r.push(if t.key == chosen || (chosen.is_empty() && i == 0) {
+            html"<label><input type='radio' name='type' value='${t.key}' checked>$inner</label>"
+        } else {
+            html"<label><input type='radio' name='type' value='${t.key}'>$inner</label>"
+        })
+    }
+    if r.len() == 0 {
+        return html"<h1>⸢Create⸣</h1><p>⸢This world has no types of sheet yet, so before creating anything you have to⸣ <a
+            href='/builder'>⸢build one⸣</a>.</p>"
+    }
+    let new_value = only_if(
+        p.who.gm(),
+        html"<p class='muted'>⸢If you need a type of sheet that is not in the list, you can⸣ <a
+            href='/builder'>⸢build it yourself⸣</a>.</p>"
+    )
+    html"<h1>⸢What are you creating?⸣</h1><form class='form' data-form='command=sheet.new'><label class='field large'><span>⸢Name⸣</span><input
+        name='name' value='${p.q_("name")}' autocomplete='off' required></label><div
+        class='cards-choice with-drawing'>$r</div><label class='field wide'><span>⸢A couple of lines to start with, if you like⸣</span><textarea
+        name='text' rows='3'></textarea></label><div class='row'><label class='tick'><input type='checkbox'
+                name='visible'> ⸢Visible to the players⸣</label><button class='strong'>⸢Create⸣</button></div>$new_value</form>"
+}
+
+/// The answer to Ctrl+K.
+pub fn search_results(p: Page, searched: str) -> html.Html {
+    let q: str = lowercased(searched.trim())
+    if q.len() < 2 { return html"<p class='muted'>⸢Write at least two letters.⸣</p>" }
+    let r: Vec<html.Html> = []
+    for lap in 0..2 { for e in p.notes {
+        let in_the_name: bool = lowercased(e.name).contains(q)
+        if r.len() < 30 && (if lap == 0 { in_the_name } else { !in_the_name && lowercased(e.body).contains(q) }) {
+            let t = type_of(p, e)
+            r.push(html"<div class='outcome-search'><a href='/sheet?f=${urlenc(e.path_in_vault)}'>${e.name}</a> <small>${t.name}</small><span
+                class='snippet'>${yarnbard.notes.excerpt(e.body)}</span></div>")
+        }
+    } }
+    if r.len() == 0 { html"<p class='muted'>⸢No results.⸣</p>" } else { html"$r" }
+}
+
+/// The first rows of a table, without the marks used to draw them.
+fn sample_rows(t: yarnbard.model.RandomTable) -> str {
+    let r: Vec<str> = []
+    for x in t.lines {
+        if r.len() >= 3 { break }
+        let k: u64 = x.find_from("x ", 0) ?? 0
+        let text: str = if k > 0 && k < 3 && x.byte(0) >= '0' && x.byte(0) <= '9' {
+            x[k + 2..x.len()].clone()
+        } else {
+            x.clone()
+        }
+        r.push(text.replace("{", "").replace("}", ""))
+    }
+    std.text.join(r, " · ")
+}
+
+/// The random generator: a place to combine the word sets, the sets themselves and the exchange with Tracery.
+pub fn tables(p: Page) -> html.Html {
+    let sets: Vec<html.Html> = []
+    let mixes: Vec<html.Html> = []
+    for t in p.m.s.tables {
+        let mixed: bool = std.text.join(t.lines, "").contains("{")
+        let card: html.Html = html"<div
+            class='card ${
+                if mixed { "purple" } else { "ochre" }
+            }${
+                if p.q_("d") == "wordset:${t.id}" { " choice" } else { "" }
+            }'><small>${
+                t.lines.len()
+            } ${
+                if t.lines.len() == 1 { "⸢entry⸣" } else { "⸢entries⸣" }
+            }</small><strong>${t.name}</strong>${
+                icon_svg("trials")
+            }<span
+            class='recap'>${sample_rows(t)}</span><div
+            class='row'>${action("command=draw&name=${urlenc(t.name)}", "⸢Draw⸣", "strong")}${
+                action(
+                    "command=draw&name=${urlenc(t.name)}&opened=1",
+                    "⸢To everyone⸣",
+                    "small",
+                    "⸢Draw and show the result to the players⸣"
+                )
+            }<button type='button' class='small' data-side='wordset:${t.id}'>⸢Edit⸣</button></div></div>"
+        if mixed { mixes.push(card) } else { sets.push(card) }
+    }
+    let mixer: html.Html = panel(
+        "⸢Combine your sets⸣",
+        html"<form id='combine'><label class='field wide'><span>⸢Click the sets below and write the words that join them⸣</span><textarea
+            id='recipe' rows='2' data-mix-here placeholder='⸢{Names} of {Places}⸣'></textarea></label>${pieces(p)}<div
+            class='row'><label class='field n'><span>⸢How many⸣</span><input type='number' id='howmany' min='1'
+                max='30'
+ value='5'></label><button class='strong'>⸢Generate⸣</button></div></form><ul id='outcomes'
+                class='outcomes'
+ aria-live='polite'></ul><form id='save-recipe' class='row' hidden><label class='field'><span>⸢Name this combination to find it again⸣</span><input
+            name='name' autocomplete='off' required placeholder='⸢Inn names⸣'></label><button>⸢Save⸣</button></form>",
+        "purple",
+        "trials"
+    )
+    html"${
+            page_head(
+                "trials",
+                "⸢Random generator⸣",
+                html"<p
+                    class='subtitle'>⸢Here you collect sets of words of your choice and combine them to make up names, places, encounters and treasure.⸣</p>"
+            )
+        }$mixer${
+            only_if(mixes.len() > 0, html"<h2>⸢Your combinations⸣</h2><div class='cards'>$mixes</div>")
+        }${only_if(sets.len() > 0, html"<h2>⸢Your word sets⸣</h2><div class='cards'>$sets</div>")}${
+            folded_card(
+                "new-wordset",
+                "⸢New word set⸣",
+                html"<form class='form' data-form='command=set.new'><label class='field'><span>⸢Name⸣</span><input
+                    name='name' required autocomplete='off' placeholder='⸢Inn signs⸣'></label><label class='field wide'><span>⸢One entry per line⸣</span><textarea
+                    name='rows' rows='7' data-mix-here
+                    placeholder='⸢The Rooster&#10;The Lantern&#10;The Three Brothers⸣'></textarea></label>${table_rules()}<button
+                    class='strong'>⸢Create the set⸣</button></form>",
+                "ochre",
+                "create",
+                "⸢Write the words the app will choose from at random.⸣"
+            )
+        }${
+            folded_card(
+                "tracery",
+                "⸢Exchange with Tracery⸣",
+                html"<p>⸢Tracery is an open format for generating text, created by Kate Compton and used by many other programs. You can import a ready-made file, or take your sets elsewhere.⸣</p><label
+                    class='field wide'><span>⸢Paste the content of the file here⸣</span><textarea id='tracery-text'
+                rows='5' placeholder='{ &quot;origin&quot;: [&quot;#name#&quot;] }'></textarea></label><div
+                    class='row'><button type='button' data-tracery='import' class='strong'>⸢Import⸣</button><button
+                    type='button' data-tracery='export'>⸢Download my sets⸣</button></div>",
+                "blue",
+                "book",
+                "⸢To import or export sets and combinations.⸣"
+            )
+        }"
+}
+
+/// The pieces that can be added to a combination by clicking them. The names of the sheet types stand for the sheets
+/// already written.
+fn pieces(p: Page) -> html.Html {
+    let mine: Vec<html.Html> = []
+    let world: Vec<html.Html> = []
+    for t in p.m.s.tables {
+        mine.push(html"<button type='button' class='brick ochre' data-mix='${t.name}'>${t.name}</button>")
+    }
+    for t in p.m.s.types {
+        let n: i64 = 0
+        for e in p.notes { if e.type_key == t.key { n += 1 } }
+        if n > 0 {
+            world.push(html"<button type='button' class='brick ${t.color}' data-mix='${t.plural}'>${t.plural}</button>")
+        }
+    }
+    html"<div class='bricks'><div class='switches' id='how'><button type='button' data-how='' class='here'
+        aria-pressed='true'>⸢An entry as it is⸣</button><button type='button' data-how='~' aria-pressed='false'
+        title='⸢The app makes up a new word that resembles those of the set⸣'>⸢A made-up word⸣</button><button
+        type='button' data-how='|' aria-pressed='false'
+        title='⸢Sometimes an entry comes out and sometimes nothing⸣'>⸢An entry or nothing⸣</button></div>${
+            if mine.len() > 0 {
+                html"<h3>⸢Your sets⸣</h3><div class='row'>$mine</div>"
+            } else {
+                html"<p
+                    class='muted'>⸢You have no word sets yet. Create one further down and you will find it here.⸣</p>"
+            }
+        }${
+            only_if(world.len() > 0, html"<h3>⸢The names of your sheets⸣</h3><div class='row'>$world</div>")
+        }<h3>⸢Dice⸣</h3><div class='row'><button type='button' class='brick' data-mix-dice='1d6'>1d6</button><button
+        type='button' class='brick' data-mix-dice='2d6'>2d6</button><button type='button' class='brick'
+                data-mix-dice='1d20'>1d20</button><button type='button' class='brick'
+                data-mix-dice='1d100'>1d100</button></div></div>"
+}
+
+fn table_rules() -> html.Html {
+    html"<details class='hint'><summary>⸢What you can write in an entry⸣</summary><ul class='muted'><li><code>⸢{Names}⸣</code> ⸢draws from another set, or from the sheets of that type.⸣</li><li><code>{2d6}</code> ⸢rolls the dice.⸣</li><li><code>⸢{red|black|}⸣</code> ⸢chooses one of the words, and the empty space at the end means nothing.⸣</li><li><code>⸢{~Names}⸣</code> ⸢makes up a word that resembles those of the set.⸣</li><li><code>⸢{^Names}⸣</code> ⸢starts with a capital letter.⸣</li><li><code>⸢{hero=Names}⸣</code> ⸢draws a name and remembers it, so further on you only need to write⸣ <code>⸢{hero}⸣</code>⸢.⸣</li><li><code>⸢3x Wolves⸣</code> ⸢counts as three identical lines.⸣</li><li>⸢A set called {} or {} gives names to the sheets created at random.⸱<code>⸢Names⸣</code>⸱<code>⸢Names: Monsters⸣</code>⸣</li></ul></details>"
+}
+
+// ---------------------------------------------------------------- right-hand column
+
+fn mentioned_in(p: Page, e: yarnbard.model.Entity) -> html.Html {
+    let r: Vec<html.Html> = []
+    for x in p.notes {
+        if x.path_in_vault != e.path_in_vault && yarnbard.notes.mentions(x, e.name, e.path_in_vault) {
+            r.push(html"<li>${chip(p, x.name)}</li>")
+        }
+    }
+    only_if(r.len() > 0, html"<h3>⸢Mentioned in⸣</h3><ul class='simple'>$r</ul>")
+}
+
+/// What the owner can do with a sheet: visibility, secrets, copy and trash.
+fn tools(p: Page, e: yarnbard.model.Entity) -> html.Html {
+    let f: str = urlenc(e.path_in_vault)
+    let writes: bool = yarnbard.notes.can_write(e, p.who)
+    if !writes { return html"" }
+    let gm: bool = p.who.gm()
+    let secrets: Vec<html.Html> = []
+    if gm {
+        let everyone = yarnbard.notes.secrets_of(e.body)
+        for i in 0..everyone.len() {
+            let who: Vec<html.Html> = []
+            for g in p.g.players {
+                who.push(toggle(
+                    "command=sheet.confide&f=$f&n=$i&who=${urlenc(g.name)}",
+                    g.name,
+                    yarnbard.notes.confided(g.name, everyone[i].0)
+                ))
+            }
+            secrets.push(html"<li id='secret-$i'><p>${everyone[i].1}</p><div class='switches'>$who${
+                    confirmed_action(
+                        "command=sheet.reveal&f=$f&n=$i",
+                        "⸢Reveal to everyone⸣",
+                        "⸢Show this secret to everyone who can read the sheet?⸣",
+                        "small"
+                    )
+                }</div></li>")
+        }
+    }
+    html"${
+            only_if(
+                gm,
+                html"<h3>⸢Who sees it⸣</h3><div
+                    class='switches'>${
+                        toggle("command=sheet.visible&f=$f", "⸢Visible to the players⸣", e.visible)
+                    }</div>"
+            )
+        }${
+            only_if(secrets.len() > 0, html"<h3>⸢Who knows the secrets⸣</h3><ul class='simple secrets'>$secrets</ul>")
+        }<p class='row'>${
+            only_if(
+                gm && !type_of(p, e).role.is_empty(),
+                action("command=scene.put&who=${urlenc(e.name)}", "⸢Bring into the scene⸣")
+            )
+        }${action("command=sheet.copy&f=$f", "⸢Make a copy⸣", "small")}${
+            only_if(
+                gm || e.path_in_vault != p.who.sheet,
+                confirmed_action(
+                    "command=sheet.remove&f=$f",
+                    "⸢Move to the trash⸣",
+                    "⸢Do you want to move \"{}\" to the trash?⸱${e.name}⸣ ${if gm { "⸢If you change your mind you can go back with Undo.⸣" } else { "⸢If you change your mind you can ask the Game Master to undo the change.⸣" }}",
+                    "small"
+                )
+            )
+        }</p>"
+}
+
+/// What the right column shows for the thing that was clicked, taken from `d` in the address.
+fn detail(p: Page, d: str) -> html.Html {
+    let k: u64 = d.find_from(":", 0) ?? d.len()
+    let kind: str = d[0..k].clone()
+    let id: str = if k < d.len() { d[k + 1..d.len()].clone() } else { "" }
+    match kind {
+        "sheet" => {
+            let .Some(e) = readable(p, id) else { return html"<p>⸢The sheet no longer exists.⸣</p>" }
+            let t = type_of(p, e)
+            let is_mine: bool = yarnbard.notes.can_write(e, p.who)
+            html"<div class='head-side ${t.color}'>${portrait(e, t.icon, t.color)}<div><small>${t.name}</small><h2>${e.name}</h2></div></div><p><a
+                class='button strong'
+
+                href='/sheet?f=${urlenc(e.path_in_vault)}'>⸢Open the sheet⸣</a></p>${only_if(is_mine, actions(p, e, 0))}${sheet_body(p, e, false)}${
+                    only_if(!e.body.trim().is_empty(), html"<div class='prose'>${note_text(p, e.body)}</div>")
+                }${tools(p, e)}${mentioned_in(p, e)}"
+        },
+        "field" => field_inspector(p, id), "action" => action_inspector(p, id),
+        "wordset" => {
+            for t in p.m.s.tables {
+                if "${t.id}" == id && p.who.gm() {
+                    return html"<h2>${t.name}</h2>${field("command=set.field&id=${t.id}&prop=name", "⸢Name⸣", t.name)}${
+                            text_area(
+                                "command=set.field&id=${t.id}&prop=rows",
+                                "⸢One entry per line⸣",
+                                std.text.join(t.lines, "\n"),
+                                14
+                            )
+                        }${table_rules()}${
+                            confirmed_action(
+                                "command=set.remove&id=${t.id}",
+                                "⸢Delete the set⸣",
+                                "⸢Delete \"{}\"?⸱${t.name}⸣",
+                                "small"
+                            )
+                        }"
+                }
+            }
+            html"<p>⸢The set is no longer there.⸣</p>"
+        },
+        _ => html"",
+    }
+}
+
+/// The right column.
+pub fn side(p: Page) -> html.Html {
+    let d: str = p.q_("d")
+    let writes: bool = p.path_in_vault == "/sheet" && p.q_("write") == "1"
+    if writes || p.open_world.is_empty() || yarnbard.model.one_of(
+        ["/guide", "/create", "/worlds", "/world", "/options"],
+        p.path_in_vault
+    ) {
+        return html"<aside id='side' class='empty'>${only_if(!p.open_world.is_empty(), hidden_undo(p))}</aside>"
+    }
+    if !d.is_empty() {
+        return html"<aside id='side' class='opened'><div id='detail-$d'><button type='button' class='close'
+                data-close='1'>⸢Close⸣</button>${
+                detail(p, d)
+            }${
+                if p.path_in_vault == "/builder" { last_change(p) } else { hidden_undo(p) }
+            }</div></aside>"
+    }
+    let history = html"<h2>⸢Event stack⸣</h2>${
+                last_change(p)
+            }${
+                roll_log(p, 24)
+            }"
+    if p.path_in_vault == "/sheet" {
+        if readable(p, p.q_("f")) is .Some(e) {
+            let is_mine: bool = yarnbard.notes.can_write(e, p.who)
+            let acts = actions(p, e, 0)
+            let roll: bool = type_of(p, e).actions.len() > 0
+            for d in type_of(p, e).fields { if !d.roll_expr.is_empty() || d.kind == "roll" { roll = true } }
+            return html"<aside id='side'><div
+                id='side-sheet'>${only_if(is_mine && roll, html"<h2>⸢Rolls and actions⸣</h2>${roll_modes(p)}$acts")}${tools(p, e)}${mentioned_in(p, e)}$history</div></aside>"
+        }
+    }
+    if p.path_in_vault == "/builder" {
+        return html"<aside id='side'><div id='side-builder'>${advice(p)}${last_change(p)}</div></aside>"
+    }
+    html"<aside id='side'><div id='side-story'>$history</div></aside>"
+}

@@ -1,0 +1,231 @@
+/// The random generator. It draws from the word sets of the world and combines them into names, places and encounters.
+namespace yarnbard.generator
+
+/// The state of one draw. `named` keeps the words that must come back the same, and `left` stops the sets that call
+/// each other for ever.
+struct Draw { named: Vec<(str, str)> = [], left: i64 = 300, open: bool = false }
+
+/// Draws a row from a word set. `open` is true when the players will see the result, so hidden sheets are left out.
+pub fn draw(mut c: yarnbard.play.Change, name: str, open: bool = false) -> str {
+    let d = Draw { open: open }
+    tidy(row(mut c, name, mut d, 0))
+}
+
+/// Follows a combination such as `{^Names} of {Places}`.
+pub fn combine(mut c: yarnbard.play.Change, text: str, open: bool = false) -> str {
+    let d = Draw { open: open }
+    tidy(expand(mut c, text, mut d, 0))
+}
+
+/// Several results at once, all different as long as the sets are large enough.
+pub fn many(mut c: yarnbard.play.Change, text: str, how_many: i64) -> Vec<str> {
+    let r: Vec<str> = []
+    let tries: i64 = 0
+    while r.len().to_i64() < how_many && tries < how_many * 8 {
+        tries += 1
+        let x: str = combine(mut c, text).replace("\n", " ")
+        if x.is_empty() { continue }
+        let known: bool = false
+        for y in r { if y == x { known = true } }
+        if !known { r.push(x) }
+    }
+    r
+}
+
+/// A name cannot contain the marks used by the combinations, or nobody could call it.
+pub fn good_name(name: str) -> bool {
+    for x in ["{", "}", "|", "="] { if name.contains(x) { return false } }
+    !name.starts_with("^") && !name.starts_with("~") && !name.starts_with("!")
+}
+
+fn same(a: str, b: str) -> bool { std.text.ascii_lower_str(a.trim()) == std.text.ascii_lower_str(b.trim()) }
+
+/// An optional piece that stays empty would leave two spaces in a row.
+fn tidy(text: str) -> str {
+    let r: str = text.clone()
+    while r.contains("  ") { r = r.replace("  ", " ") }
+    r = r.replace(" ,", ",").replace(" .", ".")
+    if r.len() > 2000 { return "${r[0..r.floor_char_boundary(2000)]}..." }
+    r.trim()
+}
+
+/// The rows of a set. "3x Wolves" counts three times.
+fn rows(c: yarnbard.play.Change, name: str) -> Vec<str> {
+    let r: Vec<str> = []
+    for t in c.m.s.tables {
+        if !same(t.name, name) { continue }
+        for line in t.lines {
+            let text: str = line.trim()
+            if text.is_empty() { continue }
+            let k: u64 = text.find_from("x ", 0) ?? 0
+            let times: i64 = if k > 0 && k < 3 {
+                yarnbard.model.clamp(std.num.parse_i64(text[0..k].clone()) ?? 0, 0, 99)
+            } else {
+                0
+            }
+            if times > 0 { text = text[k + 2..text.len()].trim() }
+            for _i in 0..(if times > 0 { times } else { 1 }) { r.push(text.clone()) }
+        }
+    }
+    r
+}
+
+/// The names of the sheets of a type, so that a combination can use the places and the characters of the world.
+fn sheets(c: yarnbard.play.Change, name: str, open: bool) -> Vec<str> {
+    let r: Vec<str> = []
+    for t in c.m.s.types {
+        if !same(t.plural, name) && !same(t.name, name) { continue }
+        for e in yarnbard.notes.readable_ones(
+            c.m.all_entities,
+            c.m.s,
+            yarnbard.model.Viewer { role: if open { "player" } else { "gm" } }
+        ) {
+            if e.type_key == t.key { r.push(e.name.clone()) }
+        }
+    }
+    r
+}
+
+fn row(mut c: yarnbard.play.Change, name: str, mut d: Draw, level: i64) -> str {
+    let r: Vec<str> = rows(c, name)
+    if r.len() == 0 { return "" }
+    let choice: str = r[c.random_pick() % r.len()].clone()
+    if level > 5 { choice } else { expand(mut c, choice, mut d, level) }
+}
+
+fn expand(mut c: yarnbard.play.Change, text: str, mut d: Draw, level: i64) -> str {
+    let out: str = ""
+    let from: u64 = 0
+    while true {
+        let a: u64 = text.find_from("{", from) ?? text.len()
+        let z: u64 = text.find_from("}", a) ?? text.len()
+        if a >= text.len() || z >= text.len() { break }
+        d.left -= 1
+        if d.left < 0 || out.len() > 4000 { break }
+        out.push(text[from..a])
+        out.push(piece(mut c, text[a + 1..z].trim(), mut d, level))
+        from = z + 1
+    }
+    out.push(text[from..text.len()])
+    out
+}
+
+/// What stands between the brackets. `^` makes the first letter a capital, `!` keeps a word without writing it, and
+/// `Hero=Names` gives it a name to use again.
+fn piece(mut c: yarnbard.play.Change, text: str, mut d: Draw, level: i64) -> str {
+    let p: str = text
+    if p.starts_with("^") { return capital(piece(mut c, p[1..p.len()].trim(), mut d, level)) }
+    if p.starts_with("!") { let _ = piece(mut c, p[1..p.len()].trim(), mut d, level); return "" }
+    for x in d.named { if same(x.0, p) { return x.1.clone() } }
+    let k: u64 = p.find_from("=", 0) ?? 0
+    if k > 0 && k + 1 < p.len() && plain(p[0..k].clone()) && is_reference(c, p[k + 1..p.len()].trim(), d.open) {
+        let r: str = piece(mut c, p[k + 1..p.len()].trim(), mut d, level)
+        d.named.push((p[0..k].trim(), r.clone()))
+        return r
+    }
+    if p.contains("|") {
+        let ways: Vec<str> = p.split("|")
+        let way: str = ways[c.random_pick() % ways.len()].trim()
+        return if way.is_empty() {
+            ""
+        } else if is_reference(c, way, d.open) {
+            piece(mut c, way, mut d, level)
+        } else {
+            way
+        }
+    }
+    if p.starts_with("~") { return invent(mut c, p[1..p.len()].trim(), d.open) }
+    let r: str = row(mut c, p, mut d, level + 1)
+    if !r.is_empty() { return r }
+    let s: Vec<str> = sheets(c, p, d.open)
+    if s.len() > 0 { return s[c.random_pick() % s.len()].clone() }
+    let q = yarnbard.formulas.roll_formula(c.m, yarnbard.formulas.Scope {}, p, c.random_pick())
+    if q.error.is_empty() { q.val.show_value() } else { "{$p}" }
+}
+
+/// Letters, digits and spaces only, so that `a >= 3` is still a formula.
+fn plain(text: str) -> bool {
+    for i in 0..text.len() {
+        let b: u8 = text.byte(i)
+        if b < 128
+            && b != ' '
+            && b != '_'
+            && !(b >= '0' && b <= '9')
+            && !(b >= 'a' && b <= 'z')
+            && !(b >= 'A' && b <= 'Z') {
+            return false
+        }
+    }
+    !text.trim().is_empty()
+}
+
+fn is_reference(c: yarnbard.play.Change, text: str, open: bool) -> bool {
+    text.starts_with("~")
+        || text.starts_with("^")
+        || text.contains("|")
+        || rows(c, text).len() > 0
+        || sheets(c, text, open).len() > 0
+}
+
+/// The first letter as a capital, including the accented ones used in Italian.
+fn capital(text: str) -> str {
+    if text.is_empty() { return "" }
+    let letters: Vec<str> = split_letters(text)
+    let first: str = std.text.ascii_upper_str(letters[0]).clone()
+    for x in [("à", "À"), ("è", "È"), ("é", "É"), ("ì", "Ì"), ("ò", "Ò"), ("ù", "Ù")] {
+        if x.0 == letters[0] { first = x.1.clone() }
+    }
+    "$first${text[letters[0].len()..text.len()]}"
+}
+
+fn split_letters(text: str) -> Vec<str> {
+    let r: Vec<str> = []
+    let from: u64 = 0
+    for i in 1..text.len() + 1 {
+        if i == text.len() || text.floor_char_boundary(i) == i { r.push(text[from..i].clone()); from = i }
+    }
+    r
+}
+
+/// A new word that resembles those of a set. Every letter is chosen among those that follow the same two letters in the
+/// examples.
+fn invent(mut c: yarnbard.play.Change, name: str, open: bool) -> str {
+    let examples: Vec<Vec<str>> = []
+    let whole: Vec<str> = rows(c, name)
+    if whole.len() == 0 { whole = sheets(c, name, open) }
+    for x in whole {
+        if !x.contains("{") && x.len() < 60 && examples.len() < 400 {
+            examples.push(split_letters(std.text.ascii_lower_str(x)))
+        }
+    }
+    if examples.len() == 0 { return "" }
+    let last: str = ""
+    for _try in 0..30 {
+        let made: Vec<str> = []
+        while made.len() < 16 {
+            let next: Vec<str> = []
+            for e in examples {
+                for i in 0..e.len() + 1 {
+                    let n: u64 = made.len()
+                    let fits: bool = if n == 0 {
+                        i == 0
+                    } else if n == 1 {
+                        i == 1 && e[0] == made[0]
+                    } else {
+                        i >= 2 && e[i - 1] == made[n - 1] && e[i - 2] == made[n - 2]
+                    }
+                    if fits { next.push(if i < e.len() { e[i].clone() } else { "" }) }
+                }
+            }
+            if next.len() == 0 { break }
+            let letter: str = next[c.random_pick() % next.len()].clone()
+            if letter.is_empty() { break }
+            made.push(letter)
+        }
+        last = capital(std.text.join(made, "").trim())
+        let copied: bool = false
+        for x in whole { if same(x, last) { copied = true } }
+        if !copied && made.len() >= 3 && made.len() < 16 { return last }
+    }
+    last
+}

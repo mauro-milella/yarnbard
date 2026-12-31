@@ -1,0 +1,194 @@
+/// The data: the game system being built, the sheets (Markdown files) and the session in progress.
+namespace yarnbard.model
+
+/// A field of a sheet. `kind` says what it contains, see FIELD_KINDS.
+@derive(std.Json)
+pub struct Field {
+    key: str = "", name: str = "",  kind: str = "number", section: str = "Sheet",
+    /// Formula for the result, for the maximum of a resource or for the roll of the starting value.
+    formula: str = "",
+    choices: Vec<str> = [],
+    /// For links, the key of the sheet type that can be linked. Empty means any type.
+    toward: str = "",
+    /// A roll made by tapping the field. Inside the formula, `value` is the value of the field.
+    roll_expr: str = "", comparison: str = "", threshold: str = "",
+    secret: bool = false, highlighted: bool = false, hint: str = "",
+}
+
+/// Something a sheet can do during play.
+@derive(std.Json)
+pub struct Action {
+    id: i64 = 0, name: str = "", icon: str = "die",
+    /// When it names a field with several links, the action is repeated for each one, which formulas call `item`.
+    per: str = "",
+    /// Formula: the action only appears when it is true. Empty means always.
+    when: str = "",
+    roll_expr: str = "", comparison: str = "", threshold: str = "", critical: i64 = 0,
+    effect: str = "", over: str = "", toward: str = "subtracts", target: str = "target",
+    cost_field: str = "", cost: str = "", text: str = "",
+    /// Formula: when it is true and the roll fails, the effect is halved.
+    reduced: str = "",
+    /// A saving throw: the target rolls, and the effect lands when the roll fails.
+    target_rolls: bool = false,
+}
+
+/// A type of sheet, such as a character, a monster, a weapon or a planet.
+@derive(std.Json)
+pub struct SheetType {
+    key: str = "", name: str = "", plural: str = "", icon: str = "sheet", color: str = "green", descr: str = "",
+    /// "hero" is unique and belongs to a player, "opponent" enters the scene in copies, and "" never enters the scene.
+    role: str = "",
+    initiative: str = "", fields: Vec<Field> = [], actions: Vec<Action> = [],
+}
+
+/// A function written by the author of the system, for example mod(x) = floor((x - 10) / 2).
+@derive(std.Json)
+pub struct Function { id: i64 = 0, name: str = "", params: Vec<str> = [], formula: str = "" }
+
+/// A band of outcomes, valid from the total `from` upwards.
+@derive(std.Json)
+pub struct OutcomeBand { id: i64 = 0, from: i64 = 0, name: str = "", tone: str = "" }
+
+@derive(std.Json)
+pub struct RandomTable { id: i64 = 0, name: str = "", lines: Vec<str> = [] }
+
+@derive(std.Json)
+pub struct GameSystem {
+    name: str = "", descr: str = "", example: str = "", credits: str = "", preset: str = "", dice: Vec<str> = [],
+    types: Vec<SheetType> = [], functions: Vec<Function> = [], outcome_bands: Vec<OutcomeBand> = [], tables: Vec<RandomTable> = [],
+    last_id: i64 = 1000,
+}
+
+@derive(std.Json)
+pub struct Entry { name: str = "", value: str = "" }
+
+/// A sheet: a Markdown file with its properties at the top.
+pub struct Entity {
+    path_in_vault: str = "", name: str = "", type_key: str = "", visible: bool = false, author: str = "", image: str = "",
+    values: Vec<(str, str)> = [], body: str = "",
+}
+
+pub struct World { s: GameSystem = GameSystem {}, all_entities: Vec<Entity> = [], index: Map<str, u64> = Map.new() }
+
+/// A temporary condition, such as poisoned. `round` is the number of turns left, and zero means it stays until someone
+/// removes it.
+@derive(std.Json)
+pub struct Condition { name: str = "", round: i64 = 0 }
+
+/// Someone in the scene. For copies of an adversary, `values` only holds what differs from the sheet.
+@derive(std.Json)
+pub struct Combatant {
+    id: i64 = 0,
+    path_in_vault: str = "",
+    name: str = "",
+    is_copy: bool = false,
+    values: Vec<Entry> = [],
+    init_score: i64 = 0,
+    conditions: Vec<Condition> = []
+}
+
+@derive(std.Json)
+pub struct Player { id: i64 = 0, name: str = "", token: str = "", sheet: str = "" }
+
+@derive(std.Json)
+pub struct Dice { faces: i64 = 0, values: Vec<i64> = [], kept: Vec<bool> = [] }
+
+@derive(std.Json)
+pub struct LogLine { id: i64 = 0, who: str = "", text: str = "", tone: str = "", gm_only: str = "", total: str = "", dice: Vec<Dice> = [], is_secret: bool = false,
+    /// A row drawn from a table. It is shown large even without dice.
+    drawn: bool = false,
+}
+
+@derive(std.Json)
+pub struct ProgressClock { id: i64 = 0, name: str = "", filled: i64 = 0, sections: i64 = 4, visible: bool = true }
+
+@derive(std.Json)
+pub struct Session {
+    screen_token: str = "", players: Vec<Player> = [], scene: Vec<Combatant> = [], turn: i64 = 0, round: i64 = 0,
+    clocks: Vec<ProgressClock> = [], roll_log: Vec<LogLine> = [], last_id: i64 = 0,
+}
+
+/// A command the server turned down. Nothing has been written to disk when this is raised.
+pub struct Rejected { reason: str }
+/// Stops the command and shows `reason` to the user. The text is part of the interface, so it is written in English
+/// between marks.
+pub fn refuse(reason: str) fails { Rejected } { fail Rejected { reason: reason.clone() } }
+
+/// Who sent the request. The role is "gm", "character" (player), "screen" (shared screen) or empty.
+pub struct Viewer { role: str = "", name: str = "", id: i64 = 0, sheet: str = "" }
+pub fn Viewer.gm(c: Viewer) -> bool { c.role == "gm" }
+
+/// Ids are never reused, because the browser matches page elements by id.
+pub fn Session.next_id(mut p: Session) -> i64 { p.last_id += 1; p.last_id }
+pub fn GameSystem.next_id(mut s: GameSystem) -> i64 { s.last_id += 1; s.last_id }
+
+pub fn one_of(entries: [str], x: str) -> bool { for v in entries { if v == x { return true } }; false }
+pub fn clamp(n: i64, a: i64, b: i64) -> i64 { if n < a { a } else if n > b { b } else { n } }
+
+/// The first value with this name, or an empty string.
+pub fn field(f: [(str, str)], name: str) -> str { for p in f { if p.0 == name { return p.1.clone() } }; "" }
+/// Reads a number from a form and keeps it between `a` and `b`.
+pub fn parse_number(f: [(str, str)], name: str, if_missing: i64, a: i64, b: i64) -> i64 {
+    let t: str = field(f, name)
+    clamp(std.num.parse_i64(t.trim()) ?? if_missing, a, b)
+}
+
+/// Position of a type and of a field, or -1 if it does not exist.
+pub fn GameSystem.type_key(s: GameSystem, key: str) -> i64 {
+    for i in 0..s.types.len() { if s.types[i].key == key { return i.to_i64() } }
+    -1
+}
+/// The position of the field with this key, or -1.
+pub fn SheetType.field(t: SheetType, key: str) -> i64 {
+    for i in 0..t.fields.len() { if t.fields[i].key == key { return i.to_i64() } }
+    -1
+}
+
+/// The raw text of a property, or an empty string.
+pub fn Entity.get_value(e: Entity, key: str) -> str { field(e.values, key) }
+pub fn Entity.put(mut e: Entity, key: str, value: str) {
+    for i in 0..e.values.len() { if e.values[i].0 == key { e.values[i].1 = value.clone(); return } }
+    e.values.push((key.clone(), value.clone()))
+}
+
+/// The names inside double brackets, as in "[[Axe]]", one or more per text.
+pub fn linked_names(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    while true {
+        let a: u64 = text.find_from("[[", from) ?? text.len()
+        let z: u64 = text.find_from("]]", a) ?? text.len()
+        if a >= text.len() || z >= text.len() { break }
+        let inner: str = text[a + 2..z].clone()
+        let name: str = without_bar(inner.split("|")[0].split("#")[0].trim())
+        if !name.is_empty() { out.push(name) }
+        from = z + 2
+    }
+    out
+}
+
+/// Inside a table Obsidian writes `[[Axe\|my axe]]`: the backslash protects the bar and is not part of the name.
+pub fn without_bar(name: str) -> str {
+    if name.ends_with("\\") { name[0..name.len() - 1].trim() } else { name.clone() }
+}
+
+pub fn World.find(m: World, name: str) -> Option<Entity> {
+    let i: i64 = (m.index.get(name) ?? 999999999u64).to_i64()
+    if i >= m.all_entities.len().to_i64() { .None } else { .Some(m.all_entities[i.to_u64()].clone()) }
+}
+
+pub fn world(s: GameSystem, all_entities: [Entity]) -> World {
+    let m = World { s: s.clone(), all_entities: all_entities.to_vec() }
+    for i in 0..all_entities.len() {
+        let q: str = all_entities[i].path_in_vault.clone()
+        if q.ends_with(".md") { m.index.insert(q[0..q.len() - 3].clone(), i) }
+        m.index.insert(q, i)
+    }
+    // With two sheets of the same name a link leads to the one the players can see.
+    for seen in [false, true] {
+        for i in 0..all_entities.len() {
+            if all_entities[i].visible == seen { m.index.insert(all_entities[i].name.clone(), i) }
+        }
+    }
+    m
+}

@@ -1,0 +1,16 @@
+# Build output
+/yarnbard
+/.blood/
+__pycache__/
+
+# Personal worlds, which may hold private notes
+/Worlds/
+
+# Notes for coding agents
+AGENTS.md
+CLAUDE.md
+CHECKPOINT.md
+GEMINI.md
+.claude/
+.cursor/
+.agents/

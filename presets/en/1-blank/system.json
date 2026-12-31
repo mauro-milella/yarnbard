@@ -1,0 +1,33 @@
+{
+  "name": "New world",
+  "preset": "Blank story",
+  "descr": "It contains only the notes, and you invent all the rules. This is the right choice if you already have a game of your own in mind.",
+  "example": "You decide the dice and the rolls when you build the templates.",
+  "dice": [
+    "d4",
+    "d6",
+    "d8",
+    "d10",
+    "d12",
+    "d20",
+    "d100"
+  ],
+  "types": [
+    {
+      "key": "note",
+      "name": "Note",
+      "plural": "Notes",
+      "icon": "quill",
+      "color": "purple",
+      "descr": "Free text, where you can link the other sheets.",
+      "role": "",
+      "initiative": "",
+      "fields": [],
+      "actions": []
+    }
+  ],
+  "functions": [],
+  "outcome_bands": [],
+  "tables": [],
+  "last_id": 1000
+}

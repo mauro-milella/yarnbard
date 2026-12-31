@@ -1,0 +1,177 @@
+/// Every preset must work, so this test computes all the fields, makes all the rolls and runs all the actions.
+namespace yarnbard.preset_tests
+
+fn broken_ones(folder: str) -> Vec<str> needs {
+    std.sys.Fs,
+    std.sys.Random
+} fails {
+    std.sys.IoError,
+    std.Malformed,
+    std.json.Bad
+} {
+    let r: Vec<str> = []
+    let s = std.json.decode<yarnbard.model.GameSystem>(std.sys.Fs.read_text("presets/$folder/system.json")?)?
+    let vault: str = "presets/$folder/world"
+    let g = std.json.decode<yarnbard.model.Session>(std.sys.Fs.read_text("presets/$folder/session.json") ?? "{}")?
+    let m = yarnbard.model.world(s, yarnbard.notes.all_entities(vault, s))
+    let gm = yarnbard.model.Viewer { role: "gm", name: "GM" }
+    for e in m.all_entities {
+        let t = s.types[s.type_key(e.type_key).to_u64()].clone()
+        for d in t.fields {
+            if d.kind != "roll" {
+                let v = yarnbard.formulas.value(m, e, d.key)
+                if !v.error.is_empty() { r.push("${e.name}.${d.key}: ${v.error}") }
+            }
+            if d.roll_expr.is_empty() && (d.kind != "roll" || e.get_value(d.key).is_empty()) { continue }
+            let c = yarnbard.play.Change { m: m.clone(), g: g.clone(), vault: vault.clone(), seed: 7 }
+            yarnbard.commands.run_command(
+                mut c,
+                gm,
+                [("command", "roll.field"), ("f", e.path_in_vault.clone()), ("field", d.key.clone())]
+            ) catch {
+                yarnbard.model.Rejected { reason } => r.push("${e.name} roll ${d.key}: $reason")
+            }
+        }
+    }
+    for p in g.scene {
+        let e = yarnbard.play.combatant_sheet(m, p)
+        for z in s.types[s.type_key(e.type_key).to_u64()].actions {
+            let entries: Vec<str> = if z.per.is_empty() {
+                [""]
+            } else {
+                yarnbard.model.linked_names(e.get_value(z.per))
+            }
+            for v in entries {
+                let q = yarnbard.formulas.evaluate(
+                    m,
+                    yarnbard.formulas.Scope { me: e.clone(), entry: m.find(v) },
+                    z.when
+                )
+                if !q.error.is_empty() { r.push("${e.name}, ${z.name}, when: ${q.error}"); continue }
+                if !z.when.is_empty() && !q.val.is_true() { continue }
+                for seed in 1..12u64 {
+                    let c = yarnbard.play.Change { m: m.clone(), g: g.clone(), vault: vault.clone(), seed: seed * 991 }
+                    let another: i64 = 0
+                    for x in g.scene { if x.is_copy != p.is_copy || g.scene.len() < 2 { another = x.id } }
+                    yarnbard.commands.run_command(
+                        mut c,
+                        gm,
+                        [
+                            ("command", "roll.action"),
+                            ("slot", "${p.id}"),
+                            ("action", "${z.id}"),
+                            ("entry", v.clone()),
+                            ("target", "$another")
+                        ]
+                    ) catch {
+                        yarnbard.model.Rejected { reason } => { r.push("${e.name}, ${z.name} $v: $reason"); break }
+                    }
+                }
+            }
+        }
+        let c = yarnbard.play.Change { m: m.clone(), g: g.clone(), vault: vault.clone(), seed: 3 }
+        yarnbard.commands.run_command(mut c, gm, [("command", "scene.initiative")]) catch {
+            yarnbard.model.Rejected { reason } => r.push("initiative: $reason")
+        }
+    }
+    for t in s.types {
+        let c = yarnbard.play.Change { m: m.clone(), g: g.clone(), vault: vault.clone(), seed: 11 }
+        yarnbard.commands.run_command(
+            mut c,
+            gm,
+            [("command", "sheet.new"), ("type", t.key.clone()), ("random", "yes")]
+        ) catch {
+            yarnbard.model.Rejected { reason } => r.push("a random ${t.name}: $reason")
+        }
+        if c.file.len() != 1 { r.push("a random ${t.name}: ${c.file.len()} file") }
+    }
+    for x in s.tables {
+        let c = yarnbard.play.Change { m: m.clone(), g: g.clone(), vault: vault.clone(), seed: 5 }
+        for _i in 0..60 {
+            let y: str = yarnbard.generator.draw(mut c, x.name)
+            if y.is_empty() || y.contains("{") { r.push("wordset ${x.name}: $y") }
+        }
+    }
+    r
+}
+
+test "every ready-made system works" {
+    provide { std.sys.Host } {
+        for c in [
+            "en/1-blank",
+            "en/2-blank-5e",
+            "en/3-ready-campaign",
+            "it/1-blank",
+            "it/2-blank-5e",
+            "it/3-ready-campaign"
+        ] {
+            assert "$c: ${std.text.join(broken_ones(c)?, " | ")}" == "$c: "
+        }
+    }
+}
+
+/// Every pack, alone and in every preset: a sheet created right after adding it must have no broken formulas.
+fn broken_groups(folder: str) -> Vec<str> needs {
+    std.sys.Fs,
+    std.sys.Random
+} fails {
+    std.sys.IoError,
+    std.Malformed,
+    std.json.Bad
+} {
+    let r: Vec<str> = []
+    let gm = yarnbard.model.Viewer { role: "gm", name: "GM" }
+    for g in yarnbard.commands.PACKS {
+        let s = std.json.decode<yarnbard.model.GameSystem>(std.sys.Fs.read_text("presets/$folder/system.json")?)?
+        let c = yarnbard.play.Change {
+            m: yarnbard.model.world(s, []),
+            g: yarnbard.model.Session {},
+            vault: "presets/none",
+            seed: 7
+        }
+        for f in [
+            [("command", "type.new"), ("name", "Checkup"), ("role", "hero"), ("plural", "Checks")],
+            [("command", "field.pack"), ("type", "checkup"), ("which", g.0.clone()), ("prop", "")],
+            [("command", "sheet.new"), ("type", "checkup"), ("name", "Trial"), ("random", "yes")]
+        ] {
+            yarnbard.commands.run_command(mut c, gm, f) catch {
+                yarnbard.model.Rejected { reason } => r.push("${g.0}: $reason")
+            }
+        }
+        let e = c.m.find("Trial") ?? yarnbard.model.Entity {}
+        for x in c.m.s.types[c.m.s.types.len() - 1].fields {
+            if yarnbard.model.one_of(["number", "resource", "formula"], x.kind) {
+                let q = yarnbard.formulas.value(c.m, e, x.key)
+                if !q.error.is_empty() { r.push("${g.0}, ${x.name}: ${q.error}") }
+            }
+            if !x.roll_expr.is_empty() {
+                let q = yarnbard.formulas.roll_formula(
+                    c.m,
+                    yarnbard.formulas.Scope {
+                        me: e.clone(),
+                        locals: [("value", yarnbard.formulas.value(c.m, e, x.key).val.clone())]
+                    },
+                    x.roll_expr,
+                    5
+                )
+                if !q.error.is_empty() { r.push("${g.0}, roll ${x.name}: ${q.error}") }
+            }
+        }
+    }
+    r
+}
+
+test "every ready-made group works on its own" {
+    provide { std.sys.Host } {
+        for c in [
+            "en/1-blank",
+            "en/2-blank-5e",
+            "en/3-ready-campaign",
+            "it/1-blank",
+            "it/2-blank-5e",
+            "it/3-ready-campaign"
+        ] {
+            assert "$c: ${std.text.join(broken_groups(c)?, " | ")}" == "$c: "
+        }
+    }
+}

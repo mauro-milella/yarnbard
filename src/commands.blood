@@ -1,0 +1,1372 @@
+/// Commands: building the game system, writing sheets and playing. Each command prepares a `Change` and never touches
+/// the disk itself.
+namespace yarnbard.commands
+
+pub const FIELD_KINDS: [(str, str, str, str); 13] = [
+    ("number", "⸢Number⸣", "⸢A numeric value, such as an ability, a level or a weight.⸣", "die"),
+    (
+        "resource",
+        "⸢Resource⸣",
+        "⸢A value that goes up and down during play and is shown as a bar, for example health.⸣",
+        "potion"
+    ),
+    (
+        "formula",
+        "⸢Calculated value⸣",
+        "⸢A number that comes from a formula and updates when the other fields change.⸣",
+        "rule"
+    ),
+    ("roll", "⸢Dice⸣", "⸢A formula such as 1d8 + 2, which you can roll by clicking it on the sheet.⸣", "trials"),
+    ("die", "⸢Die size⸣", "⸢A die from d4 to d20, for systems where abilities are dice.⸣", "table"),
+    ("choice", "⸢Choice⸣", "⸢One entry picked from a list that you prepare.⸣", "reminder"),
+    ("tick", "⸢Yes or no⸣", "⸢A box to tick when a condition is true.⸣", "shield"),
+    ("text", "⸢Short text⸣", "⸢A single line of text, good for a title or a motto.⸣", "quill"),
+    ("area", "⸢Long text⸣", "⸢A text of several lines, good for a backstory or a special rule.⸣", "note"),
+    ("listing", "⸢List⸣", "⸢A list of short entries, such as known languages or wounds.⸣", "book"),
+    ("bond", "⸢Link⸣", "⸢A link to another sheet, such as a home town or a rival.⸣", "bonds"),
+    ("bonds", "⸢Several links⸣", "⸢A list of linked sheets, such as the items in a backpack.⸣", "backpack"),
+    ("title", "⸢Dividing line⸣", "⸢A title that splits a long section in two.⸣", "maps"),
+]
+/// The families of field kinds, as they appear under "New field".
+pub const FAMILIES: [(str, str); 3] = [
+    ("⸢Numbers and dice⸣", "number resource formula roll die"),
+    ("⸢Text⸣", "text area listing title"),
+    ("⸢Choices and links⸣", "choice tick bond bonds")
+]
+pub const ICONS: [str; 31] = [
+    "sheet",
+    "group",
+    "person",
+    "monster",
+    "beast",
+    "demon",
+    "skeleton",
+    "construct",
+    "elemental",
+    "plant",
+    "sword",
+    "swords",
+    "shield",
+    "armor",
+    "backpack",
+    "potion",
+    "book",
+    "magic",
+    "star",
+    "bonds",
+    "world",
+    "maps",
+    "table",
+    "trials",
+    "clock",
+    "quill",
+    "reminder",
+    "compendium",
+    "rule",
+    "create",
+    "options"
+]
+pub const COLORS: [str; 5] = ["green", "red", "blue", "ochre", "purple"]
+
+/// Ready-made groups of fields that can be added with one tap.
+pub const PACKS: [(str, str, str, str); 9] = [
+    (
+        "classic",
+        "⸢Six classic abilities⸣",
+        "⸢Adds Strength, Dexterity, Constitution, Intelligence, Wisdom and Charisma, with the dice to roll them.⸣",
+        "die"
+    ),
+    (
+        "combat",
+        "⸢In combat⸣",
+        "⸢Adds hit points, armor class, proficiency, initiative and speed, which work themselves out.⸣",
+        "shield"
+    ),
+    (
+        "skills",
+        "⸢Skills and saving throws⸣",
+        "⸢Adds six saving throws and eighteen skills, which you roll by clicking their name.⸣",
+        "star"
+    ),
+    (
+        "abilities",
+        "⸢Four abilities⸣",
+        "⸢Adds Strength, Agility, Mind and Spirit, with the rolls for the starting values and for the checks.⸣",
+        "die"
+    ),
+    ("life", "⸢Health and defense⸣", "⸢Adds hit points with their bar, defense and the armor worn.⸣", "potion"),
+    (
+        "backpack",
+        "⸢Backpack and coins⸣",
+        "⸢Adds the items carried, linked to their sheets, and the coins.⸣",
+        "backpack"
+    ),
+    (
+        "story",
+        "⸢Personal story⸣",
+        "⸢Adds the origin, the desire, the flaw and a secret that only the Game Master sees.⸣",
+        "quill"
+    ),
+    (
+        "traits",
+        "⸢Traits in words⸣",
+        "⸢Adds three sentences that describe the character without using numbers.⸣",
+        "star"
+    ),
+    ("loot", "⸢Collectible item⸣", "⸢Adds the rarity, the weight, the value in coins and the damage dice.⸣", "sword"),
+]
+
+fn new_field(name: str, kind: str, section: str) -> yarnbard.model.Field {
+    yarnbard.model.Field {
+        key: yarnbard.formulas.key_from(name),
+        name: name.clone(),
+        kind: kind.clone(),
+        section: section.clone()
+    }
+}
+
+const SIX: [str; 6] = ["Strength", "Dexterity", "Constitution", "Intelligence", "Wisdom", "Charisma"]
+const SKILLS: [(str, str); 18] = [
+    ("Acrobatics", "Dexterity"),
+    ("Animal handling", "Wisdom"),
+    ("Arcana", "Intelligence"),
+    ("Athletics", "Strength"),
+    ("Stealth", "Dexterity"),
+    ("Investigation", "Intelligence"),
+    ("Deception", "Charisma"),
+    ("Intimidation", "Charisma"),
+    ("Performance", "Charisma"),
+    ("Insight", "Wisdom"),
+    ("Medicine", "Wisdom"),
+    ("Nature", "Intelligence"),
+    ("Perception", "Wisdom"),
+    ("Persuasion", "Charisma"),
+    ("Sleight of hand", "Dexterity"),
+    ("Religion", "Intelligence"),
+    ("Survival", "Wisdom"),
+    ("History", "Intelligence")
+]
+
+/// Packs that depend on each other. Each one brings the fields it uses and skips those the type already has.
+fn layered(which: str) -> bool { yarnbard.model.one_of(["classic", "combat", "skills"], which) }
+
+fn classic() -> Vec<yarnbard.model.Field> {
+    let r: Vec<yarnbard.model.Field> = []
+    for n in SIX {
+        let x = new_field(n, "number", "Abilities")
+        x.formula = "4d6k3"
+        x.roll_expr = "1d20 + mod(value)"
+        x.hint = "Click the name to roll a check"
+        r.push(x)
+    }
+    r
+}
+
+fn combat() -> Vec<yarnbard.model.Field> {
+    let r = classic()
+    let l = new_field("Level", "number", "Identity"); l.formula = "1"; l.highlighted = true; r.push(l)
+    let p = new_field("Hit points", "resource", "In combat")
+    p.formula = "10 + mod(constitution) + (level - 1) * (6 + mod(constitution))"
+    p.highlighted = true
+    r.push(p)
+    let a = new_field("Armor class", "number", "In combat")
+    a.formula = "10 + mod(dexterity)"
+    a.highlighted = true
+    r.push(a)
+    let c = new_field("Proficiency", "formula", "In combat")
+    c.formula = "1 + ceil(level / 4)"
+    c.hint = "It grows with the level"
+    r.push(c)
+    let i = new_field("Initiative", "formula", "In combat")
+    i.formula = "mod(dexterity)"
+    i.roll_expr = "1d20 + value"
+    r.push(i)
+    let m = new_field("Speed in feet", "number", "In combat"); m.formula = "30"; r.push(m)
+    r
+}
+
+fn skills() -> Vec<yarnbard.model.Field> {
+    let r = combat()
+    // The spells of the ready-made system look for these keys on the target.
+    for n in SIX {
+        let x = proficient("$n save", n, ["Proficient"], "Saving throws")
+        x.key = "save_${yarnbard.formulas.key_from(n)}"
+        r.push(x)
+    }
+    for x in SKILLS {
+        let y = proficient(x.0, x.1, ["Proficient", "Expertise"], "Skills")
+        y.hint = x.1.clone()
+        r.push(y)
+    }
+    r
+}
+
+fn proficient(name: str, from: str, choices: [str], section: str) -> yarnbard.model.Field {
+    let x = new_field(name, "choice", section)
+    x.choices = choices.to_vec()
+    x.roll_expr = "1d20 + mod(${yarnbard.formulas.key_from(from)}) + if(value = 'Proficient', proficiency, 0) + if(value = 'Expertise', proficiency * 2, 0)"
+    x
+}
+
+/// The fields of a ready-made group.
+fn pack(which: str) -> Vec<yarnbard.model.Field> {
+    match which {
+        "classic" => classic(), "combat" => combat(), "skills" => skills(),
+        "abilities" => {
+            let r: Vec<yarnbard.model.Field> = []
+            for n in ["Strength", "Agility", "Mind", "Spirit"] {
+                let x = new_field(n, "number", "Abilities")
+                x.formula = "3d6"
+                x.roll_expr = "1d20"
+                x.comparison = "<="
+                x.threshold = "value"
+                x.highlighted = true
+                r.push(x)
+            }
+            r
+        },
+        "life" => {
+            let a = new_field("Life points", "resource", "Health and defense")
+            a.formula = "10"
+            a.highlighted = true
+            let b = new_field("Defense", "number", "Health and defense")
+            b.formula = "10"
+            b.highlighted = true
+            [a, b, new_field("Armor worn", "bond", "Health and defense")]
+        },
+        "backpack" => {
+            let m = new_field("Coins", "number", "Backpack")
+            m.formula = "3d6"
+            [new_field("Items", "bonds", "Backpack"), m]
+        },
+        "story" => {
+            let s = new_field("Secret", "area", "Story")
+            s.secret = true
+            [
+                new_field("Origin", "text", "Story"),
+                new_field("What they want", "text", "Story"),
+                new_field("Flaw", "text", "Story"),
+                s
+            ]
+        },
+        "traits" => {
+            let a = new_field("Main trait", "text", "Traits")
+            a.highlighted = true
+            [a, new_field("Trouble", "text", "Traits"), new_field("Ace up the sleeve", "text", "Traits")]
+        },
+        "loot" => {
+            let r = new_field("Rarity", "choice", "Item")
+            r.choices = ["Common", "Rare", "Legendary"]
+            r.highlighted = true
+            let d = new_field("Damage", "roll", "Item")
+            d.highlighted = true
+            [r, d, new_field("Weight", "number", "Item"), new_field("Value in coins", "number", "Item")]
+        },
+        _ => [],
+    }
+}
+
+/// The words formulas use in English and in Italian. Both always work, so this only decides which one a ready-made
+/// group is written with.
+const FORMULA_WORDS: [(str, str); 3] = [("ceil(", "su("), ("if(", "se("), ("value", "valore")]
+
+/// A ready-made group in the language of whoever adds it. Names give the keys, so the formulas have to follow them.
+fn in_language(c: yarnbard.play.Change, fields: Vec<yarnbard.model.Field>) -> Vec<yarnbard.model.Field> {
+    if c.words.len() == 0 { return fields.clone() }
+    let keys: Vec<(str, str)> = []
+    for n in SIX { keys.push((yarnbard.formulas.key_from(n), yarnbard.formulas.key_from(c.say(n)))) }
+    for n in ["Level", "Proficiency"] {
+        keys.push((yarnbard.formulas.key_from(n), yarnbard.formulas.key_from(c.say(n))))
+    }
+    let r: Vec<yarnbard.model.Field> = []
+    for x in fields {
+        let y = x.clone()
+        if x.name.ends_with(" save") {
+            let ability: str = c.say(x.name[0..x.name.len() - 5].clone())
+            y.name = c.say("{} save").replace("{}", ability)
+            y.key = "${c.say("save")}_${yarnbard.formulas.key_from(ability)}"
+        } else { y.name = c.say(x.name); y.key = yarnbard.formulas.key_from(y.name) }
+        y.section = c.say(x.section)
+        y.hint = c.say(x.hint)
+        // Thirty feet are about nine meters.
+        if y.name.contains("metri") { y.formula = "9" }
+        y.choices = []
+        for z in x.choices { y.choices.push(c.say(z)) }
+        if y.formula != "9" { y.formula = formula_in(c, x.formula, keys) }
+        y.roll_expr = formula_in(c, x.roll_expr, keys)
+        y.threshold = formula_in(c, x.threshold, keys)
+        r.push(y)
+    }
+    r
+}
+
+fn formula_in(c: yarnbard.play.Change, formula: str, keys: [(str, str)]) -> str {
+    let r: str = formula.clone()
+    for k in keys { r = r.replace(k.0, k.1) }
+    for k in FORMULA_WORDS { r = r.replace(k.0, k.1) }
+    for z in ["Proficient", "Expertise"] { r = r.replace("'$z'", "'${c.say(z)}'") }
+    r.replace("4d6k3", "4d6t3")
+}
+
+/// Prefix of the rejection sent when somebody else changed the same text. The current text follows it.
+pub const CONFLICT: str = "[conflict]"
+
+fn refuse(reason: str) fails { yarnbard.model.Rejected } { yarnbard.model.refuse(reason)? }
+fn value_of(f: [(str, str)], name: str) -> str { yarnbard.model.field(f, name) }
+
+fn which_type(c: yarnbard.play.Change, f: [(str, str)]) -> u64 fails { yarnbard.model.Rejected } {
+    let i: i64 = c.m.s.type_key(value_of(f, "type"))
+    if i < 0 { refuse("⸢This type of sheet no longer exists.⸣")? }
+    i.to_u64()
+}
+
+/// A key that is still free in this sheet type.
+fn free_key(t: yarnbard.model.SheetType, name: str) -> str {
+    let base: str = yarnbard.formulas.key_from(name)
+    let r: str = base.clone()
+    let i: i64 = 2
+    while t.field(r) >= 0 { r = "${base}_$i"; i += 1 }
+    r
+}
+
+/// Moves an element before another one, or to the end when `before` is -1.
+fn moved_order(how_many: u64, from: u64, before: i64) -> Vec<u64> {
+    let r: Vec<u64> = []
+    for i in 0..how_many {
+        if i.to_i64() == before && before != from.to_i64() { r.push(from) }
+        if i != from || before == from.to_i64() { r.push(i) }
+    }
+    if before < 0 { r.push(from) }
+    r
+}
+
+/// The first resource of an adversary type or, failing that, of a hero type.
+fn default_resource(s: yarnbard.model.GameSystem) -> str {
+    for r in ["opponent", "hero"] {
+        for t in s.types { if t.role == r { for x in t.fields { if x.kind == "resource" { return x.key.clone() } } } }
+    }
+    ""
+}
+
+/// Commands that build the game system. Only the Game Master can send them.
+fn build(mut c: yarnbard.play.Change, what: str, f: [(str, str)]) needs {
+    std.sys.Fs
+} fails {
+    yarnbard.model.Rejected
+} {
+    let value: str = value_of(f, "value")
+    let prop: str = value_of(f, "prop")
+    match what {
+        "system.field" => {
+            match prop {
+                "name" => { if value.trim().is_empty() { refuse("⸢A name is needed.⸣")? }; c.m.s.name = value.trim() },
+                "descr" => c.m.s.descr = value.trim(),
+                "dice" => {
+                    let r: Vec<str> = []
+                    for x in value.split(" ") { if !x.trim().is_empty() && r.len() < 16 { r.push(x.trim()) } }
+                    c.m.s.dice = move r
+                },
+                _ => refuse("⸢Unknown property.⸣")?,
+            }
+            c.what = "⸢Changed the game system⸣"
+        },
+        "type.new" => {
+            let name: str = value_of(f, "name").trim()
+            if name.is_empty() { refuse("⸢Write what this type of sheet is called.⸣")? }
+            if c.m.s.types.len() >= 40 { refuse("⸢Forty types of sheet are the maximum.⸣")? }
+            let base: str = yarnbard.formulas.key_from(name)
+            let key: str = base.clone()
+            let i: i64 = 2
+            while c.m.s.type_key(key) >= 0 { key = "${base}_$i"; i += 1 }
+            let plural: str = if value_of(f, "plural").trim().is_empty() {
+                name.clone()
+            } else {
+                value_of(f, "plural").trim()
+            }
+            if yarnbard.notes.file_name(plural).is_empty() {
+                refuse("⸢The name must contain at least one letter, because it becomes a folder.⸣")?
+            }
+            let t = yarnbard.model.SheetType {
+                key: key.clone(),
+                name: name.clone(),
+                plural: plural,
+                role: value_of(f, "role")
+            }
+            if yarnbard.model.one_of(ICONS, value_of(f, "icon")) { t.icon = value_of(f, "icon") }
+            if yarnbard.model.one_of(COLORS, value_of(f, "color")) { t.color = value_of(f, "color") }
+            // A new type can start from the fields of an existing one.
+            let from: i64 = c.m.s.type_key(value_of(f, "how"))
+            if from >= 0 {
+                let x = c.m.s.types[from.to_u64()].clone()
+                t.fields = x.fields.clone()
+                t.actions = x.actions.clone()
+                t.initiative = x.initiative.clone()
+                for k in 0..t.actions.len() { t.actions[k].id = c.m.s.next_id() }
+            }
+            if !yarnbard.model.one_of(["hero", "opponent"], t.role) { t.role = "" }
+            // Heroes and adversaries get their own color and icon from the start.
+            if value_of(f, "icon").is_empty() && !t.role.is_empty() {
+                t.icon = if t.role == "hero" { "group" } else { "monster" }
+            }
+            if value_of(f, "color").is_empty() {
+                t.color = if t.role == "hero" {
+                    "green"
+                } else if t.role == "opponent" {
+                    "red"
+                } else {
+                    COLORS[2 + c.m.s.types.len() % 3].clone()
+                }
+            }
+            c.m.s.types.push(t)
+            c.where_to = "/builder?t=$key"; c.what = "⸢Added the template \"{}\"⸱${name}⸣"
+        },
+        "type.field" => {
+            let i: u64 = which_type(c, f)?
+            match prop {
+                "name" => {
+                    if value.trim().is_empty() { refuse("⸢A name is needed.⸣")? }
+                    c.m.s.types[i].name = value.trim()
+                },
+                "plural" => {
+                    if yarnbard.notes.file_name(value).is_empty() {
+                        refuse("⸢The name must contain at least one letter, because it becomes a folder.⸣")?
+                    }
+                    // Sheets written in Obsidian without a `type` property take it from their folder, and the folder is
+                    // about to change name.
+                    let key: str = c.m.s.types[i].key.clone()
+                    let all_entities = c.m.all_entities.clone()
+                    for e in all_entities {
+                        if e.type_key == key && e.get_value("type").is_empty() {
+                            let text: str = c.read_note(e.path_in_vault)?
+                            c.write(e.path_in_vault, yarnbard.notes.with_property(text, "type", key))
+                        }
+                    }
+                    c.m.s.types[i].plural = value.trim() },
+                "descr" => c.m.s.types[i].descr = value.trim(),
+                "icon" => {
+                    if !yarnbard.model.one_of(ICONS, value) { refuse("⸢Unknown drawing.⸣")? }
+                    c.m.s.types[i].icon = value
+                },
+                "color" => {
+                    if !yarnbard.model.one_of(COLORS, value) { refuse("⸢Unknown color.⸣")? }
+                    c.m.s.types[i].color = value
+                },
+                "role" => {
+                    if !yarnbard.model.one_of(["", "hero", "opponent"], value) { refuse("⸢Unknown role.⸣")? }
+                    c.m.s.types[i].role = value
+                },
+                "initiative" => c.m.s.types[i].initiative = value.trim(),
+                _ => refuse("⸢Unknown property.⸣")?,
+            }
+            c.what = "⸢Changed the template \"{}\"⸱${c.m.s.types[i].name}⸣"
+        },
+        "type.remove" => {
+            let i: u64 = which_type(c, f)?
+            c.what = "⸢Deleted the template \"{}\"⸱${c.m.s.types[i].name}⸣"
+            let _ = c.m.s.types.remove(i) ?? yarnbard.model.SheetType {}
+            c.where_to = "/builder"
+        },
+        "type.move" => {
+            let i: u64 = which_type(c, f)?
+            let r: Vec<yarnbard.model.SheetType> = []
+            for k in moved_order(c.m.s.types.len(), i, c.m.s.type_key(value_of(f, "before"))) {
+                r.push(c.m.s.types[k].clone())
+            }
+            c.m.s.types = move r
+            c.what = "⸢Changed the order of the templates⸣"
+        },
+        "field.new" => {
+            let i: u64 = which_type(c, f)?
+            let name: str = value_of(f, "name").trim()
+            let kind: str = value_of(f, "kind")
+            if name.is_empty() { refuse("⸢Write the name of the field.⸣")? }
+            let is_known: bool = false
+            for g in FIELD_KINDS { if g.0 == kind { is_known = true } }
+            if !is_known { refuse("⸢Choose what the field contains.⸣")? }
+            if c.m.s.types[i].fields.len() >= 150 { refuse("⸢A template can have at most 150 fields.⸣")? }
+            let x = new_field(
+                name,
+                kind,
+                if value_of(f, "section").trim().is_empty() { c.say("Sheet") } else { value_of(f, "section").trim() }
+            )
+            x.key = free_key(c.m.s.types[i], name)
+            if kind == "resource" { x.formula = "10"; x.highlighted = true }
+            if kind == "choice" { x.choices = [c.say("First choice"), c.say("Second choice")] }
+            let key: str = x.key.clone()
+            c.m.s.types[i].fields.push(x)
+            c.where_to = "/builder?t=${c.m.s.types[i].key}&d=field:$key"; c.what = "⸢Added the field \"{}\"⸱${name}⸣"
+        },
+        "field.pack" => {
+            let i: u64 = which_type(c, f)?
+            let layers: bool = layered(value_of(f, "which"))
+            // These groups read each other, so they continue in the language of the ones that are already there.
+            let mine: Map<str, str> = c.words.clone()
+            if layers {
+                let italian: Map<str, str> = yarnbard.language.words_of("it")
+                for n in ["Strength", "Level"] {
+                    if c.m.s.types[i].field(yarnbard.formulas.key_from(n)) >= 0 { c.words = Map.new(); break }
+                    if c.m.s.types[i].field(yarnbard.formulas.key_from(yarnbard.language.lookup(italian, n))) >= 0 {
+                        c.words = italian.clone()
+                        break
+                    }
+                }
+            }
+            let r = in_language(c, pack(value_of(f, "which")))
+            if r.len() == 0 { refuse("⸢This group does not exist.⸣")? }
+            // The tour says which field is the level, because the person may have given it another name.
+            let own: str = value_of(f, "level")
+            let usual: str = yarnbard.formulas.key_from(c.say("Level"))
+            if own == usual || !layers || c.m.s.types[i].field(own) < 0 { own = "" }
+            let placed: i64 = 0
+            for x_ in r {
+                let x = x_.clone()
+                if !own.is_empty() {
+                    if x.key == usual { continue }
+                    x.formula = x.formula.replace(usual, own)
+                    x.roll_expr = x.roll_expr.replace(usual, own)
+                }
+                if layers
+                    && (c.m.s.types[i].field(x.key) >= 0 || c.m.s.types[i].field(yarnbard.formulas.key_from(x.name)) >= 0) {
+                    continue
+                }
+                let y = x.clone()
+                // "TS" is the Italian prefix of a saving throw.
+                y.key = free_key(
+                    c.m.s.types[i],
+                    if x.name.starts_with("TS ") || x.key.starts_with("save_") { x.key.clone() } else { x.name.clone() }
+                )
+                c.m.s.types[i].fields.push(y)
+                placed += 1
+            }
+            if placed == 0 { refuse("⸢This template already has all the fields of the group.⸣")? }
+            if layers {
+                let has_mod: bool = false
+                for z in c.m.s.functions { if z.name == "mod" { has_mod = true } }
+                if !has_mod {
+                    let id: i64 = c.m.s.next_id()
+                    c.m.s.functions.push(yarnbard.model.Function {
+                        id: id,
+                        name: "mod",
+                        params: ["x"],
+                        formula: "floor((x - 10) / 2)"
+                    })
+                }
+                if value_of(f, "which") != "classic"
+                    && yarnbard.model.one_of(["", "1d20"], c.m.s.types[i].initiative.trim()) {
+                    c.m.s.types[i].initiative = "1d20 + mod(${yarnbard.formulas.key_from(c.say("Dexterity"))})"
+                }
+            }
+            c.words = move mine
+            c.what = "⸢Added a group of fields⸣"
+        },
+        "field.field" | "field.remove" | "field.move" => {
+            let i: u64 = which_type(c, f)?
+            let k: i64 = c.m.s.types[i].field(value_of(f, "field"))
+            if k < 0 { refuse("⸢This field no longer exists.⸣")? }
+            let j: u64 = k.to_u64()
+            let name: str = c.m.s.types[i].fields[j].name.clone()
+            if what == "field.remove" {
+                let _ = c.m.s.types[i].fields.remove(j) ?? yarnbard.model.Field {}
+                c.where_to = "/builder?t=${c.m.s.types[i].key}"
+                c.what = "⸢Deleted the field \"{}\"⸱${name}⸣"
+                return
+            }
+            if what == "field.move" {
+                let before: i64 = c.m.s.types[i].field(value_of(f, "before"))
+                if before == k { return }
+                if before >= 0 {
+                    c.m.s.types[i].fields[j].section = c.m.s.types[i].fields[before.to_u64()].section.clone()
+                } else if !value_of(f, "section").is_empty() { c.m.s.types[i].fields[j].section = value_of(f, "section") }
+                let r: Vec<yarnbard.model.Field> = []
+                for q in moved_order(c.m.s.types[i].fields.len(), j, before) {
+                    r.push(c.m.s.types[i].fields[q].clone())
+                }
+                c.m.s.types[i].fields = move r
+                c.what = "⸢Moved the field \"{}\"⸱${name}⸣"
+                return
+            }
+            let x = c.m.s.types[i].fields[j].clone()
+            match prop {
+                "name" => { if value.trim().is_empty() { refuse("⸢A name is needed.⸣")? }; x.name = value.trim() },
+                "kind" => {
+                    let is_known: bool = false
+                    for g in FIELD_KINDS { if g.0 == value { is_known = true } }
+                    if !is_known { refuse("⸢Unknown kind.⸣")? }
+                    x.kind = value
+                },
+                "section" => x.section = if value.trim().is_empty() { c.say("Sheet") } else { value.trim() },
+                "formula" => x.formula = value.trim(), "hint" => x.hint = value.trim(), "toward" => x.toward = value,
+                "roll" => x.roll_expr = value.trim(), "comparison" => x.comparison = value, "threshold" => x.threshold = value.trim(),
+                "secret" => x.secret = value == "yes", "highlight" => x.highlighted = value == "yes",
+                "choices" => {
+                    let r: Vec<str> = []
+                    for y in value.replace("\r", "").split("\n") { if !y.trim().is_empty() { r.push(y.trim()) } }
+                    x.choices = move r
+                },
+                _ => refuse("⸢Unknown property.⸣")?,
+            }
+            c.m.s.types[i].fields[j] = x
+            c.what = "⸢Changed the field \"{}\"⸱${name}⸣"
+        },
+        "section.name" => {
+            let i: u64 = which_type(c, f)?
+            if value.trim().is_empty() { refuse("⸢A name is needed.⸣")? }
+            for j in 0..c.m.s.types[i].fields.len() {
+                if c.m.s.types[i].fields[j].section == value_of(f, "section") {
+                    c.m.s.types[i].fields[j].section = value.trim()
+                }
+            }
+            c.what = "⸢Renamed a section⸣"
+        },
+        "action.new" => {
+            let i: u64 = which_type(c, f)?
+            let name: str = value_of(f, "name").trim()
+            if name.is_empty() { refuse("⸢Write the name of the action.⸣")? }
+            let id: i64 = c.m.s.next_id()
+            c.m.s.types[i].actions.push(yarnbard.model.Action { id: id, name: name.clone(), roll_expr: "1d20" })
+            c.where_to = "/builder?t=${c.m.s.types[i].key}&s=actions&d=action:$id"
+            c.what = "⸢Added the action \"{}\"⸱${name}⸣"
+        },
+        "action.field" | "action.remove" => {
+            let i: u64 = which_type(c, f)?
+            let id: i64 = yarnbard.model.parse_number(f, "id", 0, 0, std.i64.MAX)
+            for j in 0..c.m.s.types[i].actions.len() {
+                if c.m.s.types[i].actions[j].id != id { continue }
+                let x = c.m.s.types[i].actions[j].clone()
+                if what == "action.remove" {
+                    let _ = c.m.s.types[i].actions.remove(j) ?? yarnbard.model.Action {}
+                    c.what = "⸢Deleted the action \"{}\"⸱${x.name}⸣"
+                    c.where_to = "/builder?t=${c.m.s.types[i].key}&s=actions"
+                    return
+                }
+                match prop {
+                    "name" => { if value.trim().is_empty() { refuse("⸢A name is needed.⸣")? }; x.name = value.trim() },
+                    "icon" => {
+                        if !yarnbard.model.one_of(ICONS, value) { refuse("⸢Unknown drawing.⸣")? }
+                        x.icon = value
+                    },
+                    "per" => x.per = value, "when" => x.when = value.trim(), "roll" => x.roll_expr = value.trim(), "comparison" => x.comparison = value, "threshold" => x.threshold = value.trim(),
+                    "critical" => x.critical = yarnbard.model.parse_number(f, "value", 0, 0, 1000), "effect" => {
+                        // The first effect comes with a resource to hit already filled in, otherwise the action would
+                        // only show a number.
+                        if x.effect.is_empty() && x.over.is_empty() { x.over = default_resource(c.m.s) }
+                        x.effect = value.trim()
+                    },
+                     "on" => x.over = value, "toward" => x.toward = value,
+                    "roll_target" => x.target_rolls = !x.target_rolls,
+                    "target" => x.target = value, "reduced" => x.reduced = value.trim(), "cost_of" => x.cost_field = value, "cost" => x.cost = value.trim(), "text" => x.text = value.trim(),
+                    _ => refuse("⸢Unknown property.⸣")?,
+                }
+                c.what = "⸢Changed the action \"{}\"⸱${x.name}⸣"
+                c.m.s.types[i].actions[j] = x
+                return
+            }
+            refuse("⸢This action no longer exists.⸣")?
+        },
+        "function.new" => {
+            // "mod(x) = floor((x - 10) / 2)"
+            let text: str = value_of(f, "text").trim()
+            let a: u64 = text.find_from("(", 0) ?? 0
+            let z: u64 = text.find_from(")", a) ?? 0
+            let u: u64 = text.find_from("=", z) ?? 0
+            if a == 0 || z < a || u < z {
+                refuse("⸢The function must be written as in this example, mod(x) = floor((x - 10) / 2)⸣")?
+            }
+            let name: str = yarnbard.formulas.key_from(text[0..a].clone())
+            let inner: str = text[a + 1..z].clone()
+            let chunks: Vec<str> = []
+            for x in inner.split(",") {
+                let said: str = std.text.ascii_lower_str(x.trim())
+                if said.is_empty() { continue }
+                // Inside a function, a parameter hides any field that has the same name.
+                if yarnbard.model.one_of(
+                    ["value", "name", "type", "item", "target", "valore", "nome", "tipo", "voce", "bersaglio"],
+                    said
+                ) {
+                    chunks.push(said)
+                    continue
+                }
+                let k: str = yarnbard.formulas.key_from(said)
+                if k.starts_with("c_") && !said.starts_with("c_") {
+                    refuse("⸢The word \"{}\" already has a meaning in formulas, so choose another one.⸱${said}⸣")?
+                }
+                chunks.push(k)
+            }
+            let remaining: Vec<yarnbard.model.Function> = []
+            for x in c.m.s.functions { if x.name != name { remaining.push(x.clone()) } }
+            remaining.push(yarnbard.model.Function {
+                id: c.m.s.next_id(),
+                name: name.clone(),
+                params: chunks,
+                formula: text[u + 1..text.len()].trim()
+            })
+            c.m.s.functions = move remaining
+            c.what = "⸢Wrote the function⸣ $name"
+        },
+        "function.remove" => {
+            let r: Vec<yarnbard.model.Function> = []
+            for x in c.m.s.functions {
+                if x.id != yarnbard.model.parse_number(f, "id", 0, 0, std.i64.MAX) { r.push(x.clone()) }
+            }
+            c.m.s.functions = move r
+            c.what = "⸢Deleted a function⸣"
+        },
+        "band.new" => {
+            if value_of(f, "name").trim().is_empty() { refuse("⸢Write what happens with this result.⸣")? }
+            c.m.s.outcome_bands.push(yarnbard.model.OutcomeBand {
+                id: c.m.s.next_id(),
+                from: yarnbard.model.parse_number(f, "from", 0, -100000, 100000),
+                name: value_of(f, "name").trim(),
+                tone: if yarnbard.model.one_of(["good", "bad"], value_of(f, "tone")) { value_of(f, "tone") } else { "" }
+            })
+            c.m.s.outcome_bands.sort_by({
+                (a: yarnbard.model.OutcomeBand, b: yarnbard.model.OutcomeBand) -> Ordering => b.from.cmp(a.from)
+            })
+            c.what = "⸢Added a result band⸣"
+        },
+        "band.remove" => {
+            let r: Vec<yarnbard.model.OutcomeBand> = []
+            for x in c.m.s.outcome_bands {
+                if x.id != yarnbard.model.parse_number(f, "id", 0, 0, std.i64.MAX) { r.push(x.clone()) }
+            }
+            c.m.s.outcome_bands = move r
+            c.what = "⸢Deleted a band⸣"
+        },
+        "set.keep" => {
+            // A result worth keeping goes into a set of its own, created the first time.
+            let text: str = value_of(f, "text").trim()
+            if text.is_empty() { refuse("⸢There is nothing to keep.⸣")? }
+            let name: str = c.say("Set aside")
+            let at: i64 = -1
+            for i in 0..c.m.s.tables.len() {
+                if std.text.ascii_lower_str(c.m.s.tables[i].name) == std.text.ascii_lower_str(name) { at = i.to_i64() }
+            }
+            if at < 0 {
+                let id: i64 = c.m.s.next_id()
+                c.m.s.tables.push(yarnbard.model.RandomTable { id: id, name: name.clone() })
+                at = c.m.s.tables.len().to_i64() - 1
+            }
+            c.m.s.tables[at.to_u64()].lines.push(text.replace("\r", "").replace("\n", " "))
+            c.what = "⸢Set aside \"{}\"⸱${text}⸣"
+        },
+        "set.import" => {
+            // Each block starts with "## name" and has one row per line. The browser prepares it from a Tracery file.
+            let n: i64 = 0
+            for block in "\n${value_of(f, "rows").replace("\r", "")}".split("\n## ") {
+                let lines: Vec<str> = block.split("\n")
+                let name: str = lines[0].trim()
+                if name.is_empty() || !yarnbard.generator.good_name(name) { continue }
+                for t in c.m.s.tables {
+                    if std.text.ascii_lower_str(t.name) == std.text.ascii_lower_str(name) {
+                        refuse("⸢There is already a set called \"{}\".⸱${name}⸣")?
+                    }
+                }
+                let id: i64 = c.m.s.next_id()
+                let t = yarnbard.model.RandomTable { id: id, name: name.clone() }
+                for i in 1..lines.len() { if !lines[i].trim().is_empty() { t.lines.push(lines[i].trim()) } }
+                if t.lines.len() > 0 && n < 300 { c.m.s.tables.push(t); n += 1 }
+            }
+            if n == 0 { refuse("⸢I found no sets to import.⸣")? }
+            c.where_to = "/generator"; c.what = "⸢Imported {} sets⸱${n}⸣"
+        },
+        "set.new" => {
+            let name: str = value_of(f, "name").trim()
+            if name.is_empty() { refuse("⸢Write the name of the set.⸣")? }
+            if !yarnbard.generator.good_name(name) {
+                refuse("⸢The name cannot contain curly brackets, bars or equal signs.⸣")?
+            }
+            for t in c.m.s.tables {
+                if std.text.ascii_lower_str(t.name) == std.text.ascii_lower_str(name) {
+                    refuse("⸢There is already a set with this name.⸣")?
+                }
+            }
+            let id: i64 = c.m.s.next_id()
+            let t = yarnbard.model.RandomTable { id: id, name: name.clone() }
+            for x in value_of(f, "rows").replace("\r", "").split("\n") {
+                if !x.trim().is_empty() { t.lines.push(x.trim()) }
+            }
+            c.m.s.tables.push(t)
+            c.where_to = "/generator?d=wordset:$id"; c.what = "⸢Added the set \"{}\"⸱${name}⸣"
+        },
+        "set.field" | "set.remove" => {
+            let id: i64 = yarnbard.model.parse_number(f, "id", 0, 0, std.i64.MAX)
+            for j in 0..c.m.s.tables.len() {
+                if c.m.s.tables[j].id != id { continue }
+                let name: str = c.m.s.tables[j].name.clone()
+                if what == "set.remove" {
+                    let _ = c.m.s.tables.remove(j) ?? yarnbard.model.RandomTable {}
+                    c.what = "⸢Deleted the set \"{}\"⸱${name}⸣"
+                    c.where_to = "/generator"
+                    return
+                }
+                if prop == "name" {
+                    if value.trim().is_empty() { refuse("⸢A name is needed.⸣")? }
+                    if !yarnbard.generator.good_name(value.trim()) {
+                        refuse("⸢The name cannot contain curly brackets, bars or equal signs.⸣")?
+                    }
+                    c.m.s.tables[j].name = value.trim()
+                } else {
+                    let r: Vec<str> = []
+                    for x in value.replace("\r", "").split("\n") { if !x.trim().is_empty() { r.push(x.trim()) } }
+                    c.m.s.tables[j].lines = move r
+                }
+                c.what = "⸢Changed the set \"{}\"⸱${name}⸣"
+                return
+            }
+            refuse("⸢The set is no longer there.⸣")?
+        },
+        _ => refuse("⸢Unknown command.⸣")?,
+    }
+}
+
+/// A sheet name that is not taken yet.
+fn free_name(m: yarnbard.model.World, name: str) -> str {
+    let base: str = yarnbard.notes.file_name(name)
+    let r: str = base.clone()
+    let i: i64 = 2
+    while m.find(r) is .Some(_) { r = "$base $i"; i += 1 }
+    r
+}
+
+/// Fills the fields with their starting values. With `random_pick` it also draws choices and table rows.
+fn fill(
+    mut c: yarnbard.play.Change,
+    who: yarnbard.model.Viewer,
+    path_in_vault: str,
+    type_key: str,
+    random_pick: bool,
+    everything: bool = false
+) needs {
+    std.sys.Fs
+} fails {
+    yarnbard.model.Rejected
+} {
+    let t: i64 = c.m.s.type_key(type_key)
+    if t < 0 { return }
+    let fields = c.m.s.types[t.to_u64()].fields.clone()
+    for x in fields {
+        let new_value: str = ""
+        // Existing values stay, unless everything is being rerolled. In that case resources go back to their maximum.
+        if !everything && !(c.m.find(path_in_vault) ?? yarnbard.model.Entity {}).get_value(x.key).is_empty() {
+            continue
+        }
+        if everything && x.kind == "resource" && !x.formula.trim().is_empty() {
+            let text: str = c.read_note(path_in_vault)?
+            c.write(path_in_vault, yarnbard.notes.with_property(text, x.key, ""))
+            continue
+        }
+        if x.kind == "number" && !x.formula.trim().is_empty() {
+            let r = yarnbard.formulas.roll_formula(
+                c.m,
+                yarnbard.formulas.Scope { me: c.m.find(path_in_vault) ?? yarnbard.model.Entity {} },
+                x.formula,
+                c.random_pick()
+            )
+            if !r.error.is_empty() {
+                yarnbard.model.refuse("⸢The starting value of {} cannot be calculated.⸱${x.name}⸣ ${r.error}")?
+            }
+            new_value = "${r.val.whole()}"
+        }
+        // A choice with a roll attached is a proficiency, and nobody is proficient in everything.
+        if random_pick
+            && x.kind == "choice"
+            && x.choices.len() > 0
+            && (x.roll_expr.trim().is_empty() || c.random_pick() % 3 == 0) {
+            new_value = x.choices[c.random_pick() % x.choices.len()].clone()
+        }
+        if random_pick && x.kind == "die" { new_value = ["6", "8", "10"][c.random_pick() % 3].clone() }
+        if random_pick
+            && (x.kind == "text" || x.kind == "area" || x.kind == "listing" || x.kind == "roll")
+            && !x.formula.trim().is_empty() {
+            new_value = yarnbard.generator.draw(mut c, x.formula)
+        }
+        if random_pick && (x.kind == "bond" || x.kind == "bonds") && !x.toward.is_empty() {
+            let entries: Vec<str> = []
+            for e in c.m.all_entities {
+                if e.type_key == x.toward && yarnbard.notes.can_read(e, who) { entries.push(e.name.clone()) }
+            }
+            if entries.len() > 0 { new_value = "[[${entries[c.random_pick() % entries.len()]}]]" }
+        }
+        if !new_value.is_empty() {
+            let text: str = c.read_note(path_in_vault)?
+            c.write(
+                path_in_vault,
+                yarnbard.notes.with_property(text, x.key, new_value, x.kind == "bonds" || x.kind == "listing")
+            )
+        }
+    }
+}
+
+/// A hidden sheet keeps its name taken, but the message must not tell a player that the sheet exists.
+fn name_taken(other_entity: yarnbard.model.Entity, who: yarnbard.model.Viewer) fails {
+    yarnbard.model.Rejected
+} {
+    if !yarnbard.notes.can_read(other_entity, who) { refuse("⸢This name cannot be used, so choose another one.⸣")? }
+}
+
+/// Creates a sheet and returns its path.
+fn create(
+    mut c: yarnbard.play.Change,
+    who: yarnbard.model.Viewer,
+    type_key: str,
+    name: str,
+    body: str,
+    visible: bool,
+    random_pick: bool
+) -> str needs {
+    std.sys.Fs
+} fails {
+    yarnbard.model.Rejected
+} {
+    let i: i64 = c.m.s.type_key(type_key)
+    if i < 0 { refuse("⸢Choose what to create.⸣")? }
+    let t = c.m.s.types[i.to_u64()].clone()
+    let chosen: str = yarnbard.notes.sheet_name(name)
+    if chosen.is_empty() {
+        if !random_pick {
+            refuse(if name.trim().is_empty() {
+                "⸢Write a name.⸣"
+            } else {
+                "⸢The name must contain at least one letter or number.⸣"
+            })?
+        }
+        // The table of names is looked up in both languages, because the world may have been written in the other one.
+        for x in ["Names: ${t.plural}", "Nomi: ${t.plural}", "Names", "Nomi"] {
+            if chosen.is_empty() { chosen = yarnbard.generator.draw(mut c, x) }
+        }
+        if chosen.is_empty() { chosen = c.say("Mysterious {}").replace("{}", t.name) }
+        chosen = free_name(c.m, chosen)
+    }
+    if c.m.find(chosen) is .Some(other_entity) {
+        name_taken(other_entity, who)?
+        refuse("⸢There is already a sheet called \"{}\". Names must be different, because links use the name.⸱${chosen}⸣")?
+    }
+    let text: str = yarnbard.notes.with_property(body, "type", t.key)
+    if visible { text = yarnbard.notes.with_property(text, "visible", "true") }
+    if !who.gm() { text = yarnbard.notes.with_property(text, "author", who.name) }
+    let path_in_vault: str = "${yarnbard.notes.file_name(t.plural)}/$chosen.md"
+    if yarnbard.notes.clean(path_in_vault) is .None { refuse("⸢This name does not work for a file.⸣")? }
+    c.write(path_in_vault, text)
+    fill(mut c, who, path_in_vault, t.key, random_pick)?
+    path_in_vault
+}
+
+/// Checks the value of a field and returns it in the form used in the file.
+fn validated(c: yarnbard.play.Change, who: yarnbard.model.Viewer, d: yarnbard.model.Field, value: str) -> str fails {
+    yarnbard.model.Rejected
+} {
+    let t: str = value.replace("\r", "").trim()
+    if t.is_empty() { return "" }
+    match d.kind {
+        "number" | "resource" | "die" => {
+            let n: str = t.replace(",", ".")
+            let x: f64 = std.num.parse_f64(n) catch { _ => { refuse("⸢\"{}\" needs a number.⸱${d.name}⸣")?; 0.0 } }
+            if !std.f64.is_finite(x) || std.f64.abs(x) > 1.0e12 { refuse("⸢The number is too big.⸣")? }
+            n
+        },
+        "choice" => {
+            if !yarnbard.model.one_of(d.choices, t) {
+                refuse("⸢\"{}\" is not among the choices of \"{}\".⸱${t}⸱${d.name}⸣")?
+            }
+            t
+        },
+        "tick" => if t == "yes" || t == "true" { "true" } else { "" },
+        "bond" | "bonds" => {
+            let linked: Vec<str> = yarnbard.model.linked_names(t)
+            let name: str = if linked.len() > 0 { linked[0].clone() } else { t }
+            let .Some(e) = c.m.find(name) else {
+                refuse("⸢\"{}\" does not exist yet. Create it with + Create.⸱${name}⸣")?
+                return ""
+            }
+            // Linking a hidden sheet would let a player read its values through a formula.
+            if !yarnbard.notes.can_read(e, who) {
+                refuse("⸢\"{}\" does not exist yet. Create it with + Create.⸱${name}⸣")?
+            }
+            if !d.toward.is_empty() && e.type_key != d.toward {
+                refuse("⸢\"{}\" is not the right type for \"{}\".⸱${name}⸱${d.name}⸣")?
+            }
+            // When two sheets have the same name the link also says the folder.
+            let same: i64 = 0
+            for x in c.m.all_entities { if x.name == e.name { same += 1 } }
+            if same > 1 && e.path_in_vault.ends_with(".md") {
+                "[[${e.path_in_vault[0..e.path_in_vault.len() - 3]}]]"
+            } else {
+                "[[${e.name}]]"
+            }
+        },
+        "formula" | "title" => { refuse("⸢\"{}\" works itself out.⸱${d.name}⸣")?; "" },
+        _ => { if t.len() > 20000 { refuse("⸢The text is too long.⸣")? }; t },
+    }
+}
+
+/// The commands about sheets, whose names start with `sheet.`.
+fn sheet(mut c: yarnbard.play.Change, who: yarnbard.model.Viewer, what: str, f: [(str, str)]) needs {
+    std.sys.Fs
+} fails {
+    yarnbard.model.Rejected
+} {
+    if what == "sheet.new" {
+        if who.role != "gm" && who.role != "character" { refuse("⸢You cannot create sheets.⸣")? }
+        let body: str = value_of(f, "text").replace("\r", "").replace("\u{feff}", "")
+        if !who.gm() && (yarnbard.notes.count_secrets(body) > 0 || body.contains("%%")) {
+            refuse("⸢Only the Game Master can write secrets and hidden comments.⸣")?
+        }
+        if body.trim().starts_with("---") { body = "---\n---\n$body" }
+        let p: str = create(
+            mut c,
+            who,
+            value_of(f, "type"),
+            value_of(f, "name"),
+            body,
+            value_of(f, "visible") == "on" || value_of(f, "visible") == "yes",
+            value_of(f, "random") == "yes"
+        )?
+        c.where_to = "/sheet?f=${yarnbard.notes.url_encode(p)}"
+        c.what = "⸢Created the sheet \"{}\"⸱${(c.m.find(p) ?? yarnbard.model.Entity {}).name}⸣"
+        return
+    }
+    let (e, combatant_slot) = yarnbard.play.acting_sheet(c, who, f)?
+    let only: bool = yarnbard.model.one_of(["sheet.visible", "sheet.author", "sheet.confide", "sheet.reveal"], what)
+    if only && !who.gm() { refuse("⸢Only the Game Master can do this.⸣")? }
+    match what {
+        "sheet.field" | "sheet.attach" | "sheet.detach" => {
+            let .Some(d) = yarnbard.play.definition(c.m.s, e.type_key, value_of(f, "field")) else {
+                refuse("⸢This field no longer exists.⸣")?
+                return
+            }
+            if d.secret && !who.gm() { refuse("⸢This field no longer exists.⸣")? }
+            let new_value: str = ""
+            if what == "sheet.detach" {
+                let r: Vec<str> = []
+                for x in e.get_value(d.key).split("\n") {
+                    if !yarnbard.model.one_of(yarnbard.model.linked_names(x), value_of(f, "value")) {
+                        r.push(x.clone())
+                    }
+                }
+                new_value = std.text.join(r, "\n")
+            } else {
+                new_value = validated(c, who, d, value_of(f, "value"))?
+                if what == "sheet.attach" {
+                    if d.kind != "bonds" || new_value.is_empty() { refuse("⸢Write the name of a sheet.⸣")? }
+                    let already: str = e.get_value(d.key)
+                    if already.split("\n").contains(new_value) { refuse("⸢It is already in the list.⸣")? }
+                    if !already.is_empty() { new_value = "$already\n$new_value" }
+                }
+            }
+            // The browser also sends the text the edit started from. If it has changed since, the person chooses which
+            // one to keep.
+            let (seen, hidden_part) = if who.gm() {
+                (e.get_value(d.key).trim(), "")
+            } else {
+                yarnbard.notes.split_hidden(e.get_value(d.key))
+            }
+            for x in f {
+                if x.0 == "was" && x.1.replace("\r", "").trim() != seen && new_value != seen {
+                    fail yarnbard.model.Rejected { reason: "$CONFLICT$seen" }
+                }
+            }
+            if yarnbard.model.one_of(["area", "listing", "text", "roll", "number", "resource"], d.kind) && !who.gm() {
+                if yarnbard.notes.count_secrets(new_value) > 0 || new_value.contains("%%") {
+                    refuse("⸢Only the Game Master can write secrets and hidden comments.⸣")?
+                }
+                new_value = if d.kind == "area" || hidden_part.trim().is_empty() {
+                    yarnbard.notes.rejoin(new_value, hidden_part)
+                } else if d.kind == "listing" {
+                    "$new_value\n$hidden_part"
+                } else {
+                    "$new_value ${hidden_part.replace("\n", " ")}"
+                }
+            }
+            let text: str = c.read_note(e.path_in_vault)?
+            c.write(
+                e.path_in_vault,
+                yarnbard.notes.with_property(text, d.key, new_value, d.kind == "bonds" || d.kind == "listing")
+            )
+            c.what = "⸢Changed \"{}\" for⸱${d.name}⸣ ${e.name}"
+        },
+        "sheet.delta" => {
+            let amount: i64 = yarnbard.model.parse_number(f, "amount", 0, 0, 1000000)
+            let key: str = value_of(f, "field")
+            let d = yarnbard.play.definition(c.m.s, e.type_key, key) ?? yarnbard.model.Field {}
+            if d.secret && !who.gm() { refuse("⸢This field no longer exists.⸣")? }
+            let name: str = d.name.clone()
+            let (change, _now) = yarnbard.play.change_resource(
+                mut c,
+                e,
+                combatant_slot,
+                key,
+                if value_of(f, "toward") == "plus" { amount } else { -amount }
+            )?
+            c.what = if change < 0 {
+                "${e.name} ⸢loses⸣ ${-change} ${yarnbard.play.mid_sentence(name)}"
+            } else {
+                "${e.name} ⸢regains⸣ $change ${yarnbard.play.mid_sentence(name)}"
+            }
+        },
+        "sheet.visible" | "sheet.author" => {
+            let text: str = c.read_note(e.path_in_vault)?
+            let name: str = what[6..what.len()].clone()
+            let new_value: str = if name == "visible" {
+                if e.visible { "" } else { "true" }
+            } else {
+                value_of(f, "value")
+            }
+            c.write(e.path_in_vault, yarnbard.notes.with_property(text, name, new_value))
+            c.what = "⸢Changed who sees the sheet \"{}\"⸱${e.name}⸣"
+        },
+        "sheet.confide" | "sheet.reveal" => {
+            let text: str = c.read_note(e.path_in_vault)?
+            let n: u64 = yarnbard.model.parse_number(f, "n", 0, 0, 999).to_u64()
+            // The secret list only counts the ones in the body, so fields are left out.
+            let (_front, body) = yarnbard.notes.split_front_matter(text)
+            c.write(
+                e.path_in_vault,
+                yarnbard.notes.with_body(
+                    text,
+                    if what == "sheet.reveal" {
+                        yarnbard.notes.reveal(body, n, c.say("Revealed"))
+                    } else {
+                        yarnbard.notes.confide(body, n, value_of(f, "who"))
+                    }
+                )
+            )
+            c.what = "⸢Changed who knows a secret of \"{}\"⸱${e.name}⸣"
+        },
+        "sheet.name" => {
+            let new_value: str = yarnbard.notes.sheet_name(value_of(f, "value"))
+            if new_value.is_empty() { refuse("⸢A name is needed.⸣")? }
+            if new_value == e.name { return }
+            if c.m.find(new_value) is .Some(other_entity) {
+                name_taken(other_entity, who)?
+                refuse("⸢There is already a sheet called \"{}\".⸱${new_value}⸣")?
+            }
+            let parts: Vec<str> = e.path_in_vault.split("/")
+            let true_name: str = parts[parts.len() - 1][0..parts[parts.len() - 1].len() - 3].clone()
+            let new_path: str = "${e.path_in_vault[0..e.path_in_vault.len() - parts[parts.len() - 1].len()]}$new_value.md"
+            let text: str = c.read_note(e.path_in_vault)?
+            c.write(e.path_in_vault, "", true)
+            c.write(new_path, text)
+            // Links in the other sheets follow the new name.
+            let others = c.m.all_entities.clone()
+            for x in others {
+                if !yarnbard.notes.mentions(x, true_name, e.path_in_vault) { continue }
+                let y: str = c.read_note(x.path_in_vault)?
+                y = yarnbard.notes.rename_links(y, true_name, new_value, e.path_in_vault)
+                c.write(x.path_in_vault, y)
+            }
+            for i in 0..c.g.scene.len() {
+                if c.g.scene[i].path_in_vault == e.path_in_vault {
+                    c.g.scene[i].path_in_vault = new_path.clone()
+                    if !c.g.scene[i].is_copy { c.g.scene[i].name = new_value.clone() }
+                }
+            }
+            for i in 0..c.g.players.len() {
+                if c.g.players[i].sheet == e.path_in_vault { c.g.players[i].sheet = new_path.clone() }
+            }
+            c.where_to = "/sheet?f=${yarnbard.notes.url_encode(new_path)}"
+            c.what = "⸢\"{}\" is now called \"{}\"⸱${true_name}⸱${new_value}⸣"
+        },
+        "sheet.remove" => {
+            if !who.gm() && e.path_in_vault == who.sheet { refuse("⸢Only the Game Master can remove your sheet.⸣")? }
+            c.write(e.path_in_vault, c.read_note(e.path_in_vault)?, true)
+            let remaining: Vec<yarnbard.model.Combatant> = []
+            // The turn stays with whoever has it. If that combatant leaves, it passes to the next one.
+            let turn: i64 = 0
+            for i in 0..c.g.scene.len() {
+                if c.g.scene[i].path_in_vault != e.path_in_vault {
+                    if i.to_i64() < c.g.turn { turn += 1 }
+                    remaining.push(c.g.scene[i].clone())
+                }
+            }
+            c.g.scene = move remaining
+            c.g.turn = if turn >= c.g.scene.len().to_i64() { 0 } else { turn }
+            c.where_to = "/listing?t=${e.type_key}"
+            c.what = "⸢Removed the sheet \"{}\"⸱${e.name}⸣"
+        },
+        "sheet.copy" => {
+            let name: str = free_name(c.m, c.say("{} copy").replace("{}", e.name))
+            let text: str = c.read_note(e.path_in_vault)?
+            let i: i64 = c.m.s.type_key(e.type_key)
+            let p: str = "${if i >= 0 { yarnbard.notes.file_name(c.m.s.types[i.to_u64()].plural) } else { "Note" }}/$name.md"
+            if !who.gm() {
+                // A player's copy is assembled from what they can read, one field at a time.
+                let e_: yarnbard.model.Entity = yarnbard.notes.redacted(
+                    c.m.find(e.path_in_vault) ?? e.clone(),
+                    c.m.s,
+                    yarnbard.model.Viewer {}
+                )
+                text = yarnbard.notes.with_property("---\n---\n${e_.body}", "type", e.type_key)
+                if !e.image.is_empty() { text = yarnbard.notes.with_property(text, "image", e.image) }
+                for x in e_.values {
+                    let kind: str = (yarnbard.play.definition(c.m.s, e.type_key, x.0) ?? yarnbard.model.Field {}).kind
+                    text = yarnbard.notes.with_property(text, x.0, x.1, kind == "bonds" || kind == "listing")
+                }
+                text = yarnbard.notes.with_property(text, "author", who.name)
+            }
+            c.write(p, text)
+            c.where_to = "/sheet?f=${yarnbard.notes.url_encode(p)}"; c.what = "⸢Copied the sheet \"{}\"⸱${e.name}⸣"
+        },
+        "sheet.random" => {
+            let _ = c.read_note(e.path_in_vault)?
+            let everything: bool = value_of(f, "everything") == "1" && who.gm()
+            fill(mut c, who, e.path_in_vault, e.type_key, true, everything)?
+            c.what = if everything {
+                "⸢Rerolled the sheet \"{}\" at random⸱${e.name}⸣"
+            } else {
+                "⸢Filled in the empty fields of \"{}\"⸱${e.name}⸣"
+            }
+        },
+        _ => refuse("⸢Unknown command.⸣")?,
+    }
+}
+
+/// The commands used while playing: rolls, scene, clocks, players and random tables.
+fn table(mut c: yarnbard.play.Change, who: yarnbard.model.Viewer, what: str, f: [(str, str)]) needs {
+    std.sys.Fs,
+    std.sys.Random
+} fails {
+    yarnbard.model.Rejected
+} {
+    let id: i64 = yarnbard.model.parse_number(f, "id", 0, 0, std.i64.MAX)
+    if what.starts_with("clock.") && what != "clock.new" {
+        for i in 0..c.g.clocks.len() {
+            if c.g.clocks[i].id != id { continue }
+            let name: str = c.g.clocks[i].name.clone()
+            match what {
+                "clock.shift" => {
+                    c.g.clocks[i].filled = yarnbard.model.clamp(
+                        c.g.clocks[i].filled + yarnbard.model.parse_number(f, "delta", 0, -12, 12),
+                        0,
+                        c.g.clocks[i].sections
+                    )
+                    if c.g.clocks[i].filled == c.g.clocks[i].sections {
+                        let v_: bool = c.g.clocks[i].visible
+                        c.log_roll(yarnbard.model.LogLine {
+                            who: name.clone(),
+                            text: "⸢The clock is full.⸣",
+                            is_secret: !v_
+                        })
+                    }
+                },
+                "clock.visible" => c.g.clocks[i].visible = !c.g.clocks[i].visible,
+                "clock.remove" => { let _ = c.g.clocks.remove(i) ?? yarnbard.model.ProgressClock {} },
+                _ => refuse("⸢Unknown command.⸣")?,
+            }
+            c.what = "⸢Changed the clock \"{}\"⸱${name}⸣"
+            return
+        }
+        refuse("⸢The clock no longer exists.⸣")?
+    }
+    match what {
+        "clock.new" => {
+            if value_of(f, "name").trim().is_empty() { refuse("⸢Write what the clock counts.⸣")? }
+            c.g.clocks.push(yarnbard.model.ProgressClock {
+                id: c.g.next_id(),
+                name: value_of(f, "name").trim(),
+                sections: yarnbard.model.parse_number(f, "sections", 6, 2, 12),
+                visible: value_of(f, "hidden") != "on"
+            })
+            c.what = "⸢Added a clock for⸣ ${value_of(f, "name").trim()}"
+        },
+        "player.new" => {
+            let name: str = value_of(f, "name").trim()
+            if name.is_empty() { refuse("⸢Write the name of the player.⸣")? }
+            if c.g.players.len() >= 12 { refuse("⸢Twelve players at most.⸣")? }
+            for g in c.g.players { if g.name == name { refuse("⸢There is already a player with this name.⸣")? } }
+            let p: str = ""
+            for t in c.m.s.types { if t.role == "hero" && p.is_empty() { p = t.key.clone() } }
+            if !p.is_empty() {
+                p = create(mut c, who, p, free_name(c.m, c.say("{}'s character").replace("{}", name)), "", true, false)?
+            }
+            c.g.players.push(yarnbard.model.Player {
+                id: c.g.next_id(),
+                name: name.clone(),
+                token: invite_token(),
+                sheet: p
+            })
+            c.what = "⸢Added the player \"{}\"⸱${name}⸣"
+        },
+        "player.remove" | "player.regenerate" | "player.sheet" => {
+            for i in 0..c.g.players.len() {
+                if c.g.players[i].id != id { continue }
+                c.what = "⸢Changed the player⸣ ${c.g.players[i].name}"
+                if what == "player.regenerate" { c.g.players[i].token = invite_token() }
+                else if what == "player.remove" { let _ = c.g.players.remove(i) ?? yarnbard.model.Player {} }
+                else {
+                    c.g.players[i].sheet = match c.m.find(value_of(f, "value")) {
+                        .Some(e) => e.path_in_vault.clone(),
+                        .None => ""
+                    }
+                }
+                return
+            }
+            refuse("⸢The player no longer exists.⸣")?
+        },
+        "log.empty" => { c.g.roll_log = []; c.what = "⸢Emptied the log⸣" },
+        _ => refuse("⸢Unknown command.⸣")?,
+    }
+}
+
+/// A random 26-character token for access links.
+pub fn invite_token() -> str needs { std.sys.Random } {
+    let alphabet: str = "abcdefghijkmnpqrstuvwxyz23456789"
+    let out: str = ""
+    for _i in 0..26 { let k: u64 = std.rand.below(32) ?? 0; out.push(alphabet[k..k + 1]) }
+    out
+}
+
+/// The entry point. Finds the handler from `command` and checks that this person may use it.
+pub fn run_command(mut c: yarnbard.play.Change, who: yarnbard.model.Viewer, f: [(str, str)]) needs {
+    std.sys.Fs,
+    std.sys.Random
+} fails {
+    yarnbard.model.Rejected
+} {
+    let what: str = value_of(f, "command")
+    let family: str = what.split(".")[0].clone()
+    if who.role != "gm" && who.role != "character" { refuse("⸢This screen is read-only.⸣")? }
+    if yarnbard.model.one_of(
+        ["system", "type", "field", "section", "action", "function", "band", "set", "scene", "clock", "player", "log"],
+        family
+    ) && !who.gm() {
+        refuse("⸢Only the Game Master can do this.⸣")?
+    }
+    match family {
+        "system" | "type" | "field" | "section" | "action" | "function" | "band" | "set" => {
+            build(mut c, what, f)?
+            c.m = yarnbard.model.world(c.m.s, c.m.all_entities)
+        },
+        "scene" => yarnbard.play.scene(mut c, what, f)?,
+        "sheet" => sheet(mut c, who, what, f)?,
+        "roll" => match what {
+            "roll.free" => yarnbard.play.free_roll(mut c, who, f)?,
+            "roll.field" => yarnbard.play.field_roll(mut c, who, f)?,
+            "roll.action" => yarnbard.play.action(mut c, who, f)?,
+            _ => refuse("⸢Unknown command.⸣")?
+        },
+        "generate" => {
+            if !who.gm() { refuse("⸢Only the Game Master can use the generator.⸣")? }
+            let text: str = value_of(f, "text").trim()
+            if text.is_empty() { refuse("⸢There is nothing to show.⸣")? }
+            c.log_roll(yarnbard.model.LogLine {
+                who: c.say("Random generator"),
+                text: if text.len() > 600 { text[0..text.floor_char_boundary(600)].clone() } else { text },
+                drawn: true
+            })
+            c.what = "⸢Showed a result to the players⸣"
+        },
+        "draw" => {
+            if !who.gm() { refuse("⸢Only the Game Master can use the generator.⸣")? }
+            let r: str = yarnbard.generator.draw(mut c, value_of(f, "name"), value_of(f, "opened") == "1")
+            if r.is_empty() { refuse("⸢The set is empty.⸣")? }
+            c.log_roll(yarnbard.model.LogLine {
+                who: value_of(f, "name"),
+                text: r,
+                is_secret: value_of(f, "opened") != "1",
+                drawn: true
+            })
+            c.what = "⸢Drawn from \"{}\"⸱${value_of(f, "name")}⸣"
+        },
+        _ => table(mut c, who, what, f)?,
+    }
+}

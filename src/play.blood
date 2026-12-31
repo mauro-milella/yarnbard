@@ -1,0 +1,784 @@
+/// Rolls, actions, resources and the scene.
+namespace yarnbard.play
+
+/// A file to write or delete.
+pub struct WrittenFile { path_in_vault: str, text: str, is_deleted: bool = false }
+/// A command in progress. It works on copies of the world and the session, and `file` collects what to write if the
+/// command succeeds. Files are written together at the end, so the whole command can be undone.
+pub struct Change {
+    m: yarnbard.model.World, g: yarnbard.model.Session, vault: str, seed: u64 = 1,
+    file: Vec<WrittenFile> = [],
+    /// The page to open next and the description shown to whoever wants to undo.
+    where_to: str = "", what: str = "",
+    /// The dictionary of whoever sent the command. It is empty in English.
+    words: Map<str, str> = Map.new(),
+}
+
+/// A text that ends up in a file, such as the name of a new field, in the language of whoever sent the command.
+pub fn Change.say(c: Change, text: str) -> str { yarnbard.language.lookup(c.words, text) }
+
+@overflow(wrap)
+pub fn Change.random_pick(mut c: Change) -> u64 {
+    c.seed = c.seed * 6364136223846793005 + 1442695040888963407
+    c.seed ^ (c.seed >> 29)
+}
+
+/// The text of a file, including changes that have not been written yet.
+pub fn Change.read_note(c: Change, path_in_vault: str) -> str needs { std.sys.Fs } fails { yarnbard.model.Rejected } {
+    let r: Option<str> = .None
+    for x in c.file {
+        if x.path_in_vault == path_in_vault { r = if x.is_deleted { .None } else { .Some(x.text.clone()) } }
+    }
+    if r is .Some(t) { return t }
+    match yarnbard.notes.read_note(c.vault, path_in_vault) {
+        .Some(t) => t,
+        .None => {
+            yarnbard.model.refuse(if c.m.find(path_in_vault) is .Some(_) {
+                "⸢I cannot use the file \"{}\". Check that the text is saved in UTF-8 and that the name has no leading spaces or slashes.⸱${path_in_vault}⸣"
+            } else {
+                "⸢The sheet no longer exists.⸣"
+            })?
+            ""
+        }
+    }
+}
+
+/// Queues a file to be written, or deleted when `is_deleted` is true. The disk is touched later, by `write_file` in
+/// web.blood.
+pub fn Change.write(mut c: Change, path_in_vault: str, text: str, is_deleted: bool = false) {
+    let remaining: Vec<WrittenFile> = []
+    for x in c.file { if x.path_in_vault != path_in_vault { remaining.push(x.clone()) } }
+    remaining.push(WrittenFile { path_in_vault: path_in_vault.clone(), text: text.clone(), is_deleted: is_deleted })
+    c.file = move remaining
+    // The copy in memory is updated too, because one command can change the same sheet twice.
+    let added = yarnbard.notes.compose(path_in_vault, text, c.m.s)
+    let others: Vec<yarnbard.model.Entity> = []
+    for e in c.m.all_entities { if e.path_in_vault != path_in_vault { others.push(e.clone()) } }
+    if !is_deleted { others.push(added) }
+    c.m = yarnbard.model.world(c.m.s, others)
+}
+
+/// Adds a line to the session log and drops the oldest ones.
+pub fn Change.log_roll(mut c: Change, r: yarnbard.model.LogLine) {
+    let x = r.clone()
+    x.id = c.g.next_id()
+    c.g.roll_log.push(x)
+    if c.g.roll_log.len() > 120 {
+        let from: u64 = c.g.roll_log.len() - 120
+        let rest: Vec<yarnbard.model.LogLine> = c.g.roll_log.slice(from, c.g.roll_log.len())
+        c.g.roll_log = move rest
+    }
+}
+
+/// The position in the scene of the combatant with this id, or -1.
+pub fn slot_of(g: yarnbard.model.Session, id: i64) -> i64 {
+    for i in 0..g.scene.len() { if g.scene[i].id == id { return i.to_i64() } }
+    -1
+}
+
+/// The sheet of a combatant, with the values of that copy applied.
+pub fn combatant_sheet(m: yarnbard.model.World, p: yarnbard.model.Combatant) -> yarnbard.model.Entity {
+    let e = m.find(p.path_in_vault) ?? yarnbard.model.Entity {
+        name: p.name.clone(),
+        path_in_vault: p.path_in_vault.clone()
+    }
+    e.name = p.name.clone()
+    for v in p.values { e.put(v.name, v.value) }
+    e
+}
+
+/// Who is acting: a sheet (`f`) or a combatant (`slot`). Also tells whether this person may use it.
+pub fn acting_sheet(c: Change, who: yarnbard.model.Viewer, f: [(str, str)]) -> (yarnbard.model.Entity, i64) fails {
+    yarnbard.model.Rejected
+} {
+    let i: i64 = slot_of(c.g, yarnbard.model.parse_number(f, "slot", 0, 0, std.i64.MAX))
+    let e = if i >= 0 {
+        combatant_sheet(c.m, c.g.scene[i.to_u64()])
+    } else {
+        c.m.find(yarnbard.model.field(f, "f")) ?? yarnbard.model.Entity {}
+    }
+    if e.path_in_vault.is_empty() { yarnbard.model.refuse("⸢The sheet no longer exists.⸣")? }
+    // The copy of an adversary always belongs to the Game Master.
+    if !yarnbard.notes.can_write(e, who) || (i >= 0 && c.g.scene[i.to_u64()].is_copy && !who.gm()) {
+        yarnbard.model.refuse("⸢You can only use your own sheet.⸣")?
+    }
+    if i < 0 {
+        for k in 0..c.g.scene.len() {
+            if c.g.scene[k].path_in_vault == e.path_in_vault && !c.g.scene[k].is_copy { i = k.to_i64() }
+        }
+    }
+    (e, i)
+}
+
+/// The field with this key in the given sheet type.
+pub fn definition(s: yarnbard.model.GameSystem, type_key: str, key: str) -> Option<yarnbard.model.Field> {
+    let t: i64 = s.type_key(type_key)
+    if t < 0 { return .None }
+    let i: i64 = s.types[t.to_u64()].field(key)
+    if i < 0 { .None } else { .Some(s.types[t.to_u64()].fields[i.to_u64()].clone()) }
+}
+
+/// Changes a resource and keeps it between zero and its maximum. Returns the real difference and the new value.
+pub fn change_resource(
+    mut c: Change,
+    e: yarnbard.model.Entity,
+    combatant_slot: i64,
+    key: str,
+    delta: i64
+) -> (i64, i64) needs {
+    std.sys.Fs
+} fails {
+    yarnbard.model.Rejected
+} {
+    let .Some(d) = definition(c.m.s, e.type_key, key) else {
+        yarnbard.model.refuse("⸢\"{}\" does not have the field \"{}\".⸱${e.name}⸱${key}⸣")?
+        return (0, 0)
+    }
+    if d.kind != "resource" && d.kind != "number" {
+        yarnbard.model.refuse("⸢\"{}\" is not a number that can change during play.⸱${d.name}⸣")?
+    }
+    let was_read = yarnbard.formulas.value(c.m, e, key)
+    if d.kind == "resource" && !e.get_value(key).trim().is_empty() && !was_read.error.is_empty() {
+        yarnbard.model.refuse(was_read.error)?
+    }
+    let before: yarnbard.formulas.Val = was_read.val
+    let now: i64 = before.whole()
+    let new_value: i64 = now + delta
+    if d.kind == "resource" {
+        if yarnbard.formulas.has_maximum(c.m, e, key) {
+            let maximum = yarnbard.formulas.value(c.m, e, "${key}_max")
+            if maximum.error.is_empty() && new_value > maximum.val.whole() && delta > 0 {
+                let m: i64 = maximum.val.whole()
+                new_value = if now > m { now } else { m }
+            }
+        }
+        if new_value < 0 && delta < 0 { new_value = if now < 0 { now } else { 0 } }
+    }
+    // Decimals are kept, unless the value stopped at zero or at the maximum.
+    let rest: f64 = before.n - now.to_f64()
+    let written: str = if rest > 0.0 && rest < 1.0 && new_value == now + delta {
+        yarnbard.formulas.write(new_value.to_f64() + rest).replace(",", ".")
+    } else {
+        "$new_value"
+    }
+    if combatant_slot >= 0 && c.g.scene[combatant_slot.to_u64()].is_copy {
+        let p: u64 = combatant_slot.to_u64()
+        let done: bool = false
+        for i in 0..c.g.scene[p].values.len() {
+            if c.g.scene[p].values[i].name == key { c.g.scene[p].values[i].value = written.clone(); done = true }
+        }
+        if !done { c.g.scene[p].values.push(yarnbard.model.Entry { name: key.clone(), value: written.clone() }) }
+    } else {
+        let t: str = c.read_note(e.path_in_vault)?
+        // A comment of the Game Master next to the number stays there.
+        let (_open, comment) = yarnbard.notes.split_hidden(e.get_value(key))
+        c.write(
+            e.path_in_vault,
+            yarnbard.notes.with_property(
+                t,
+                key,
+                if comment.trim().is_empty() { written } else { "$written ${comment.replace("\n", " ").trim()}" }
+            )
+        )
+    }
+    (new_value - now, new_value)
+}
+
+/// What to roll and what to compare it with.
+pub struct RollRequest {
+    formula: str = "",
+    comparison: str = "",
+    threshold: str = "",
+    critical: i64 = 0,
+    mode: str = "",
+    bonus: i64 = 0
+}
+
+/// The result of a roll. `succeeded` is -1 when there was nothing to compare it with.
+pub struct RollResult {
+    total: str = "",
+    value: f64 = 0.0,
+    dice: Vec<yarnbard.model.Dice> = [],
+    succeeded: i64 = -1,
+    critical: bool = false,
+    name: str = "",
+    tone: str = "",
+    against: str = ""
+}
+
+/// The first die kept. Critical hits are recognised on this one.
+fn natural(dice: [yarnbard.model.Dice]) -> i64 {
+    if dice.len() == 0 { return 0 }
+    for i in 0..dice[0].values.len() { if dice[0].kept[i] { return dice[0].values[i] } }
+    0
+}
+
+/// Rolls and judges. "better" (best) and "worse" (disadvantage) roll twice and keep the better or the worse
+/// result.
+pub fn judge(m: yarnbard.model.World, a: yarnbard.formulas.Scope, t: RollRequest, seed: u64) -> RollResult fails {
+    yarnbard.model.Rejected
+} {
+    let down: bool = t.comparison == "<="
+    let r = yarnbard.formulas.roll_formula(m, a, t.formula, seed)
+    if !r.error.is_empty() { yarnbard.model.refuse(r.error)? }
+    // With advantage or disadvantage the discarded dice are shown as well.
+    let discarded: Vec<yarnbard.model.Dice> = []
+    if t.mode == "better" || t.mode == "worse" {
+        let w = yarnbard.formulas.roll_formula(m, a, t.formula, seed ^ 6148914691236517205)
+        let top: bool = (t.mode == "better") != down
+        if (top && w.val.n > r.val.n) || (!top && w.val.n < r.val.n) {
+            discarded = r.dice.clone()
+            r = w
+        } else {
+            discarded = w.dice.clone()
+        }
+    }
+    // With "at most", a bonus raises the threshold, because lowering the roll would be hard to read.
+    let v: f64 = r.val.n + (if down { 0.0 } else { t.bonus.to_f64() })
+    let e = RollResult { total: yarnbard.formulas.shown(v), value: v, dice: r.dice.clone() }
+    let natural_roll: i64 = natural(r.dice)
+    for d in discarded {
+        let x = d.clone()
+        let dropped: Vec<bool> = []
+        for _t in d.kept { dropped.push(false) }
+        x.kept = move dropped
+        e.dice.push(x)
+    }
+    if t.comparison == ">=" || down {
+        let s = yarnbard.formulas.evaluate(m, a, t.threshold)
+        if !s.error.is_empty() { yarnbard.model.refuse(s.error)? }
+        let threshold: f64 = s.val.n + (if down { t.bonus.to_f64() } else { 0.0 })
+        e.critical = t.critical > 0 && (if down { v <= t.critical.to_f64() } else { natural_roll >= t.critical })
+        // A natural 1 on a d20 always misses, if the roll allows critical hits.
+        let bad: bool = !down && t.critical > 0 && natural_roll == 1 && r.dice.len() > 0 && r.dice[0].faces == 20
+        let truth: bool = e.critical || !bad && (if down { v <= threshold } else { v >= threshold })
+        e.succeeded = if truth { 1 } else { 0 }
+        e.against = yarnbard.formulas.shown(threshold)
+        e.name = if e.critical { "⸢Critical⸣" } else if truth { "⸢Success⸣" } else { "⸢Failure⸣" }
+        e.tone = if truth { "good" } else { "bad" }
+    } else if t.comparison == "bands" {
+        let best: i64 = -1000000
+        for f in m.s.outcome_bands {
+            if v >= f.from.to_f64() && f.from > best {
+                best = f.from
+                e.name = f.name.clone()
+                e.tone = f.tone.clone()
+            }
+        }
+        e.succeeded = if e.tone == "bad" { 0 } else { 1 }
+    } else {
+        e.critical = t.critical > 0 && natural_roll >= t.critical
+        if e.critical { e.name = "⸢Critical⸣"; e.tone = "good" }
+    }
+    e
+}
+
+fn roll_modes(f: [(str, str)]) -> (str, i64, bool) {
+    (
+        yarnbard.model.field(f, "mode"),
+        yarnbard.model.parse_number(f, "bonus", 0, -1000, 1000),
+        yarnbard.model.field(f, "secret") == "1"
+    )
+}
+
+/// An outcome in the middle of a sentence starts with a lowercase letter.
+fn lowercase_first(s: str) -> str {
+    if s.starts_with("⸢") && s.len() > 3 { return "⸢${lowercase_first(s[3..s.len()].clone())}" }
+    if s.is_empty() || s.byte(0) >= 128 {
+        s.clone()
+    } else {
+        "${std.text.ascii_lower_str(s[0..1].clone())}${s[1..s.len()]}"
+    }
+}
+
+fn roll_line(who: str, doing: str, e: RollResult, is_secret: bool) -> yarnbard.model.LogLine {
+    yarnbard.model.LogLine {
+        who: who.clone(), text: if e.name.is_empty() {
+            doing.clone()
+        } else if doing.is_empty() {
+            e.name.clone()
+        } else {
+            "$doing, ${lowercase_first(e.name)}"
+        }, tone: e.tone.clone(), total: e.total.clone(), dice: e.dice.clone(), is_secret: is_secret,
+        gm_only: if e.against.is_empty() { "" } else { "⸢against⸣ ${e.against}" },
+    }
+}
+
+/// A roll typed by hand.
+pub fn free_roll(mut c: Change, who: yarnbard.model.Viewer, f: [(str, str)]) fails { yarnbard.model.Rejected } {
+    let formula: str = yarnbard.model.field(f, "formula").trim()
+    if formula.is_empty() { yarnbard.model.refuse("⸢Write a formula, for example 2d6 + 3.⸣")? }
+    let (mode, bonus, secret) = roll_modes(f)
+    let me = c.m.find(if yarnbard.model.field(f, "f").is_empty() { who.sheet } else { yarnbard.model.field(f, "f") }) ?? yarnbard.model.Entity {}
+    if !yarnbard.notes.can_write(me, who) { me = yarnbard.model.Entity {} }
+    let e = judge(
+        c.m,
+        yarnbard.formulas.Scope { me: me, who: who.clone(), own_formula: true },
+        RollRequest { formula: formula.clone(), mode: mode, bonus: bonus },
+        c.random_pick()
+    )?
+    c.log_roll(roll_line(who.name, formula, e, secret && who.gm()))
+    c.what = if who.gm() { "⸢A roll by the Game Master⸣" } else { "⸢A roll by⸣ ${who.name}" }
+}
+
+/// The roll attached to a field of the sheet.
+pub fn field_roll(mut c: Change, who: yarnbard.model.Viewer, f: [(str, str)]) fails { yarnbard.model.Rejected } {
+    let (e, _p) = acting_sheet(c, who, f)?
+    let .Some(d) = definition(c.m.s, e.type_key, yarnbard.model.field(f, "field")) else {
+        yarnbard.model.refuse("⸢This field no longer exists.⸣")?
+        return
+    }
+    if d.secret && !who.gm() { yarnbard.model.refuse("⸢This field no longer exists.⸣")? }
+    let (mode, bonus, secret) = roll_modes(f)
+    let a = yarnbard.formulas.Scope { me: e.clone(), who: who.clone() }
+    let t = RollRequest {
+        formula: d.roll_expr.clone(),
+        comparison: d.comparison.clone(),
+        threshold: d.threshold.clone(),
+        mode: mode,
+        bonus: bonus
+    }
+    // The formula of a "roll" field is written by the owner of the sheet, so it only sees what the owner sees.
+    if d.kind == "roll" {
+        t.formula = yarnbard.notes.open_part(e.get_value(d.key))
+        t.comparison = ""
+        a.own_formula = true
+    } else {
+        let v = yarnbard.formulas.value(c.m, e, d.key)
+        if !v.error.is_empty() { yarnbard.model.refuse(v.error)? }
+        a.locals.push(("value", v.val.clone()))
+    }
+    if t.formula.trim().is_empty() { yarnbard.model.refuse("⸢\"{}\" does not have a roll.⸱${d.name}⸣")? }
+    let r = judge(c.m, a, t, c.random_pick())?
+    c.log_roll(roll_line(e.name, d.name, r, (secret || d.secret) && who.gm()))
+    c.what = "⸢{} roll by⸱${d.name}⸣ ${e.name}"
+}
+
+/// An action, with its cost, roll and effect, on no target or on several.
+pub fn action(mut c: Change, who: yarnbard.model.Viewer, f: [(str, str)]) needs {
+    std.sys.Fs
+} fails {
+    yarnbard.model.Rejected
+} {
+    let (e, combatant_slot) = acting_sheet(c, who, f)?
+    let t: i64 = c.m.s.type_key(e.type_key)
+    let matches: Option<yarnbard.model.Action> = .None
+    if t >= 0 {
+        for x in c.m.s.types[t.to_u64()].actions {
+            if x.id == yarnbard.model.parse_number(f, "action", 0, 0, std.i64.MAX) { matches = .Some(x.clone()) }
+        }
+    }
+    let .Some(z) = matches else { yarnbard.model.refuse("⸢This action no longer exists.⸣")?; return }
+    let (mode, bonus, secret) = roll_modes(f)
+    let a = yarnbard.formulas.Scope { me: e.clone(), who: who.clone() }
+    let name: str = z.name.clone()
+    if !z.per.is_empty() {
+        let v: str = yarnbard.model.field(f, "entry")
+        if !yarnbard.model.linked_names(yarnbard.notes.open_part(e.get_value(z.per))).contains(v) {
+            yarnbard.model.refuse("⸢\"{}\" is no longer on the sheet.⸱${v}⸣")?
+        }
+        match c.m.find(v) {
+            .Some(x) => { a.entry = .Some(x); name = v.clone() },
+            .None => yarnbard.model.refuse("⸢The sheet \"{}\" does not exist yet.⸱${v}⸣")?
+        }
+    }
+    // The button is hidden when the condition is false, and an old page or a hand-made request must not get around it.
+    if !z.when.trim().is_empty() {
+        let may = yarnbard.formulas.evaluate(
+            c.m,
+            yarnbard.formulas.Scope { me: e.clone(), entry: a.entry.clone() },
+            z.when
+        )
+        if may.error.is_empty() && !may.val.is_true() {
+            yarnbard.model.refuse("⸢\"{}\" cannot be used right now.⸱${z.name}⸣")?
+        }
+    }
+    // Everything that can go wrong is checked before the cost is paid.
+    let targets: Vec<i64> = []
+    for x in f {
+        if x.0 == "target" {
+            let i: i64 = slot_of(c.g, std.num.parse_i64(x.1) ?? 0)
+            if i >= 0 && !targets.contains(i) { targets.push(i) }
+        }
+    }
+    let required: bool = wants_target(c.m, e.type_key, z)
+    if required && targets.len() == 0 { yarnbard.model.refuse("⸢Choose at least one target.⸣")? }
+    if !z.cost_field.is_empty() && !z.cost.trim().is_empty() {
+        a.locals.push(("target_count", yarnbard.formulas.Val { n: targets.len().to_f64() }))
+        let cost = yarnbard.formulas.evaluate(c.m, a, z.cost)
+        if !cost.error.is_empty() { yarnbard.model.refuse("⸢The cost cannot be calculated.⸣ ${cost.error}")? }
+        let amount: i64 = cost.val.whole()
+        let from: str = if amount == 0 { "" } else { consume(c.m, a, z) }
+        if amount != 0 && definition(c.m.s, e.type_key, from) is .None {
+            yarnbard.model.refuse("⸢The sheet of {} does not have the field \"{}\", from which this action takes its cost.⸱${e.name}⸱${from}⸣")?
+        }
+        let have: i64 = if amount == 0 { 0 } else { yarnbard.formulas.value(c.m, e, from).val.whole() }
+        let paid = definition(c.m.s, e.type_key, from) ?? yarnbard.model.Field {}
+        let label: str = paid.name.clone()
+        // A player must not learn the name or the value of a secret field.
+        let covered: bool = paid.secret && !who.gm()
+        if have < amount && covered {
+            yarnbard.model.refuse("⸢{} cannot pay the cost of \"{}\".⸱${e.name}⸱${z.name}⸣")?
+        }
+        if have < amount {
+            yarnbard.model.refuse("⸢The cost is {} and {} has {} in \"{}\".⸱${amount}⸱${e.name}⸱${have}⸱${label}⸣")?
+        }
+        if amount != 0 {
+            let _ = change_resource(mut c, e, combatant_slot, from, -amount)?
+            if !covered { name = "$name (−$amount $label)" }
+        }
+    }
+    let limit: u64 = if required { targets.len() } else { 1 }
+    for k in 0..limit {
+        let b = a.clone()
+        b.locals.push(("target_count", yarnbard.formulas.Val { n: limit.to_f64() }))
+        b.locals.push(("target_number", yarnbard.formulas.Val { n: (k + 1).to_f64() }))
+        // Paying the cost, or resolving the previous target, may have changed the sheet.
+        b.me = if combatant_slot >= 0 {
+            combatant_sheet(c.m, c.g.scene[combatant_slot.to_u64()])
+        } else {
+            c.m.find(e.path_in_vault) ?? e.clone()
+        }
+        let toward: str = ""
+        if required {
+            b.target = .Some(combatant_sheet(c.m, c.g.scene[targets[k].to_u64()]))
+            toward = " ⸢on⸣ ${c.g.scene[targets[k].to_u64()].name}"
+        }
+        let saves: bool = z.target_rolls && required && !z.comparison.is_empty()
+        let r = RollResult { succeeded: 1 }
+        if !z.roll_expr.trim().is_empty() {
+            r = judge(
+                c.m,
+                b,
+                RollRequest {
+                    formula: z.roll_expr.clone(),
+                    comparison: z.comparison.clone(),
+                    threshold: z.threshold.clone(),
+                    critical: if saves { 0 } else { z.critical },
+                    mode: mode.clone(),
+                    bonus: bonus
+                },
+                c.random_pick()
+            )?
+            let line: yarnbard.model.LogLine = if saves {
+                roll_line(
+                    c.g.scene[targets[k].to_u64()].name,
+                    "⸢makes a saving throw against {} from {}⸱${name}⸱${e.name}⸣",
+                    r,
+                    secret && who.gm()
+                )
+            } else {
+                roll_line(e.name, "$name$toward", r, secret && who.gm())
+            }
+            c.log_roll(line)
+        } else if k == 0 {
+            c.log_roll(yarnbard.model.LogLine {
+                who: e.name.clone(),
+                text: if z.text.is_empty() { "$name$toward" } else { "$name$toward. ${z.text}" },
+                is_secret: secret && who.gm()
+            })
+        }
+        if z.effect.trim().is_empty() { continue }
+        let reduced: bool = false
+        // With a saving throw it is the success that reduces the effect.
+        if (saves && r.succeeded == 1) || (!saves && r.succeeded == 0) {
+            if z.reduced.trim().is_empty() { continue }
+            let x = yarnbard.formulas.evaluate(c.m, b, z.reduced)
+            if !x.error.is_empty() {
+                yarnbard.model.refuse("⸢The field for the halved effect cannot be calculated.⸣ ${x.error}")?
+            }
+            if !x.val.is_true() { continue }
+            reduced = true
+        }
+        b.locals.push(("roll", yarnbard.formulas.Val { n: r.value }))
+        let x = yarnbard.formulas.roll_formula(c.m, b, z.effect, c.random_pick(), r.critical)
+        if !x.error.is_empty() { yarnbard.model.refuse("⸢The effect cannot be calculated.⸣ ${x.error}")? }
+        let amount: i64 = if x.val.whole() < 0 { 0 } else if reduced { x.val.whole() / 2 } else { x.val.whole() }
+        if z.over.is_empty() {
+            c.log_roll(yarnbard.model.LogLine {
+                who: e.name.clone(),
+                text: "⸢The effect of {}{} is⸱${name}⸱${toward}⸣ $amount",
+                total: "$amount",
+                dice: x.dice.clone(),
+                is_secret: secret && who.gm()
+            })
+            continue
+        }
+        let on_self: bool = z.target != "target"
+        let recipient = if on_self { b.me.clone() } else { b.target ?? b.me.clone() }
+        let where_to: i64 = if on_self { combatant_slot } else { targets[k] }
+        let (change, now) = change_resource(
+            mut c,
+            recipient,
+            where_to,
+            z.over,
+            if z.toward == "subtracts" { -amount } else { amount }
+        )?
+        let label: str = (definition(c.m.s, recipient.type_key, z.over) ?? yarnbard.model.Field { name: z.over.clone() }).name
+        label = mid_sentence(label)
+        let removed_ones: i64 = if change < 0 { -change } else { change }
+        let beyond: str = if z.toward == "subtracts" && amount > removed_ones {
+            "⸢, although the hit was worth⸣ $amount"
+        } else {
+            ""
+        }
+        c.log_roll(yarnbard.model.LogLine {
+            who: recipient.name.clone(),
+            text: if change < 0 {
+                "⸢loses⸣ ${-change} $label${if reduced { " ⸢thanks to the successful roll, instead of⸣ ${x.val.whole()}" } else { "" }}${if now == 0 { " ⸢and drops to 0⸣" } else { "" }}$beyond"
+            } else if change > 0 {
+                "⸢regains⸣ $change $label"
+            } else {
+                "⸢neither loses nor recovers⸣ $label"
+            },
+            tone: if change < 0 { "bad" } else { "good" },
+            total: "$removed_ones",
+            dice: x.dice.clone(),
+            is_secret: secret && who.gm()
+        })
+    }
+    c.what = "${e.name} ⸢uses⸣ $name"
+}
+
+/// What an action consumes. It is usually a field, but it can also be a formula that returns the name of one, for
+/// example by spell level.
+pub fn consume(m: yarnbard.model.World, a: yarnbard.formulas.Scope, z: yarnbard.model.Action) -> str {
+    if definition(m.s, a.me.type_key, z.cost_field) is .Some(_) { return z.cost_field.clone() }
+    let r = yarnbard.formulas.evaluate(m, a, z.cost_field)
+    if r.error.is_empty() { r.val.show_value() } else { z.cost_field.clone() }
+}
+
+/// The resource that actions in this game take away, in other words health. Empty if the type has none.
+pub fn health(s: yarnbard.model.GameSystem, type_key: str) -> str {
+    let t: i64 = s.type_key(type_key)
+    if t < 0 { return "" }
+    for x in s.types[t.to_u64()].fields {
+        if x.kind != "resource" || x.formula.trim().is_empty() || x.secret { continue }
+        for y in s.types {
+            for z in y.actions {
+                if z.over == x.key && z.toward == "subtracts" && z.target == "target" { return x.key.clone() }
+            }
+        }
+    }
+    ""
+}
+
+/// A combatant with no health left is down.
+pub fn is_down(m: yarnbard.model.World, e: yarnbard.model.Entity) -> bool {
+    let k: str = health(m.s, e.type_key)
+    if k.is_empty() || !yarnbard.formulas.has_maximum(m, e, k) { return false }
+    let v = yarnbard.formulas.value(m, e, k)
+    let x = yarnbard.formulas.value(m, e, "${k}_max")
+    v.error.is_empty() && x.error.is_empty() && v.val.whole() <= 0 && x.val.whole() > 0
+}
+
+/// The name of a field in the middle of a sentence. Acronyms such as HP stay in capitals.
+pub fn mid_sentence(name: str) -> str {
+    if name.len() > 1 && !(name.byte(1) >= 'A' && name.byte(1) <= 'Z') { lowercase_first(name) } else { name.clone() }
+}
+
+/// True when the action has to be aimed at someone.
+pub fn wants_target(m: yarnbard.model.World, type_key: str, z: yarnbard.model.Action) -> bool {
+    if (z.target_rolls && !z.comparison.is_empty())
+        || (!z.over.is_empty() && z.target == "target" && !z.effect.trim().is_empty()) {
+        return true
+    }
+    for x in [z.threshold.clone(), z.roll_expr.clone(), z.effect.clone()] {
+        if yarnbard.formulas.reaches(m, type_key, x, "target") { return true }
+    }
+    false
+}
+
+fn sort_by_initiative(mut g: yarnbard.model.Session) {
+    g.scene.sort_by({
+        (a: yarnbard.model.Combatant, b: yarnbard.model.Combatant) -> Ordering => b.init_score.cmp(a.init_score)
+    })
+}
+
+fn initiative(mut c: Change, i: u64) fails { yarnbard.model.Rejected } {
+    let e = combatant_sheet(c.m, c.g.scene[i])
+    let t: i64 = c.m.s.type_key(e.type_key)
+    if t < 0 || c.m.s.types[t.to_u64()].initiative.trim().is_empty() { return }
+    let r = yarnbard.formulas.roll_formula(
+        c.m,
+        yarnbard.formulas.Scope { me: e },
+        c.m.s.types[t.to_u64()].initiative,
+        c.random_pick()
+    )
+    if !r.error.is_empty() {
+        yarnbard.model.refuse("⸢The initiative of {} cannot be rolled.⸱${c.g.scene[i].name}⸣ ${r.error}")?
+    }
+    c.g.scene[i].init_score = r.val.whole()
+}
+
+/// The commands about the scene: who enters and leaves, initiative, turns and conditions.
+pub fn scene(mut c: Change, what: str, f: [(str, str)]) fails { yarnbard.model.Rejected } {
+    let i: i64 = slot_of(c.g, yarnbard.model.parse_number(f, "id", 0, 0, std.i64.MAX))
+    if yarnbard.model.one_of(["scene.remove", "scene.touch", "scene.init", "scene.state", "scene.heal"], what)
+        && i < 0 {
+        yarnbard.model.refuse("⸢It is no longer in the scene.⸣")?
+    }
+    match what {
+        "scene.put" => {
+            let how_many: i64 = yarnbard.model.parse_number(f, "howmany", 1, 1, 20)
+            let placed: Vec<str> = []
+            let now: i64 = if c.g.turn >= 0 && c.g.turn < c.g.scene.len().to_i64() {
+                c.g.scene[c.g.turn.to_u64()].id
+            } else {
+                0
+            }
+            for x in f {
+                if x.0 != "who" || x.1.trim().is_empty() { continue }
+                let .Some(e) = c.m.find(x.1.trim()) else {
+                    yarnbard.model.refuse("⸢\"{}\" does not exist. Create it first.⸱${x.1}⸣")?
+                    return
+                }
+                let t: i64 = c.m.s.type_key(e.type_key)
+                let is_copy: bool = t >= 0 && c.m.s.types[t.to_u64()].role == "opponent"
+                let already: i64 = 0
+                // Numbering restarts from the highest number in use, so two copies never share a name.
+                for p in c.g.scene {
+                    if p.path_in_vault == e.path_in_vault {
+                        let n: i64 = if p.name.starts_with("${e.name} ") {
+                            std.num.parse_i64(p.name[e.name.len() + 1..p.name.len()].clone()) ?? 1
+                        } else {
+                            1
+                        }
+                        if n > already && n < 10000 { already = n }
+                    }
+                }
+                if !is_copy && already > 0 { continue }
+                for k in 0..(if is_copy { how_many } else { 1 }) {
+                    if c.g.scene.len() >= 60 { yarnbard.model.refuse("⸢The scene has room for 60.⸣")? }
+                    if already == 1 && k == 0 && is_copy {
+                        for j in 0..c.g.scene.len() {
+                            if c.g.scene[j].path_in_vault == e.path_in_vault && c.g.scene[j].name == e.name {
+                                c.g.scene[j].name = "${e.name} 1"
+                            }
+                        }
+                    }
+                    let name: str = if is_copy && (how_many > 1 || already > 0) {
+                        "${e.name} ${already + k + 1}"
+                    } else {
+                        e.name.clone()
+                    }
+                    c.g.scene.push(yarnbard.model.Combatant {
+                        id: c.g.next_id(),
+                        path_in_vault: e.path_in_vault.clone(),
+                        name: name,
+                        is_copy: is_copy
+                    })
+                    if c.g.round > 0 { initiative(mut c, c.g.scene.len() - 1)? }
+                }
+                placed.push(e.name.clone())
+            }
+            if placed.len() == 0 { yarnbard.model.refuse("⸢Write who enters the scene.⸣")? }
+            if c.g.round > 0 {
+                sort_by_initiative(mut c.g)
+                let k: i64 = slot_of(c.g, now)
+                c.g.turn = if k < 0 { 0 } else { k }
+            }
+            c.what = "⸢The scene is joined by⸣ ${std.text.join(placed, ", ")}"
+        },
+        "scene.remove" => {
+            c.what = "${c.g.scene[i.to_u64()].name} ⸢leaves the scene⸣"
+            let _ = c.g.scene.remove(i.to_u64()) ?? yarnbard.model.Combatant {}
+            if c.g.turn > i { c.g.turn -= 1 }
+            if c.g.turn >= c.g.scene.len().to_i64() { c.g.turn = 0 }
+        },
+        "scene.initiative" => {
+            if c.g.scene.len() == 0 { yarnbard.model.refuse("⸢Bring somebody into the scene first.⸣")? }
+            for k in 0..c.g.scene.len() { initiative(mut c, k)? }
+            sort_by_initiative(mut c.g)
+            c.g.turn = 0; c.g.round = 1
+            let first: str = c.g.scene[0].name.clone()
+            c.log_roll(yarnbard.model.LogLine {
+                who: "⸢Scene⸣",
+                text: "⸢The first round begins, and {} goes first.⸱${first}⸣"
+            })
+            c.what = "⸢Rolled initiative⸣"
+        },
+        "scene.next" => {
+            if c.g.scene.len() == 0 { return }
+            if c.g.round == 0 { c.g.round = 1; c.g.turn = 0 } else {
+                // Adversaries who are down are skipped. Heroes are not, because they may still have something to roll.
+                for _k in 0..c.g.scene.len() {
+                    c.g.turn += 1
+                    if c.g.turn >= c.g.scene.len().to_i64() {
+                        c.g.turn = 0
+                        c.g.round += 1
+                        let n: i64 = c.g.round
+                        c.log_roll(yarnbard.model.LogLine { who: "⸢Scene⸣", text: "⸢Round {} begins.⸱${n}⸣" })
+                    }
+                    let x = c.g.scene[c.g.turn.to_u64()].clone()
+                    if !x.is_copy || !is_down(c.m, combatant_sheet(c.m, x)) { break }
+                }
+            }
+            // A condition lasts for a number of turns of whoever suffers it.
+            let t: u64 = c.g.turn.to_u64()
+            let remaining: Vec<yarnbard.model.Condition> = []
+            let name: str = c.g.scene[t].name.clone()
+            let conditions = c.g.scene[t].conditions.clone()
+            for x in conditions {
+                if x.round == 1 {
+                    c.log_roll(yarnbard.model.LogLine {
+                        who: name.clone(),
+                        text: "⸢is no longer⸣ ${lowercase_first(x.name)}"
+                    })
+                } else {
+                    remaining.push(yarnbard.model.Condition {
+                        name: x.name.clone(),
+                        round: if x.round > 1 { x.round - 1 } else { 0 }
+                    })
+                }
+            }
+            c.g.scene[t].conditions = move remaining
+            c.what = "⸢It is the turn of⸣ ${c.g.scene[c.g.turn.to_u64()].name}"
+        },
+        "scene.touch" => {
+            c.g.turn = i
+            if c.g.round == 0 { c.g.round = 1 }
+            c.what = "⸢It is the turn of⸣ ${c.g.scene[i.to_u64()].name}"
+        },
+        "scene.init" => {
+            let id: i64 = c.g.scene[i.to_u64()].id
+            let now: i64 = c.g.scene[c.g.turn.to_u64()].id
+            c.g.scene[i.to_u64()].init_score = yarnbard.model.parse_number(f, "value", 0, -999, 9999)
+            sort_by_initiative(mut c.g)
+            // The turn stays with the same combatant even if the order changes.
+            let k: i64 = slot_of(c.g, now)
+            c.g.turn = if k < 0 { 0 } else { k }
+            c.what = "⸢Changed the initiative of⸣ ${c.g.scene[slot_of(c.g, id).to_u64()].name}"
+        },
+        "scene.state" => {
+            let name: str = yarnbard.model.field(f, "name").trim()
+            if name.is_empty() { yarnbard.model.refuse("⸢Write the condition, for example poisoned.⸣")? }
+            if name.len() > 40 { yarnbard.model.refuse("⸢The condition is too long.⸣")? }
+            let remaining: Vec<yarnbard.model.Condition> = []
+            for x in c.g.scene[i.to_u64()].conditions { if x.name != name { remaining.push(x.clone()) } }
+            if remaining.len() >= 12 { yarnbard.model.refuse("⸢Twelve conditions are the maximum.⸣")? }
+            remaining.push(yarnbard.model.Condition {
+                name: name.clone(),
+                round: yarnbard.model.parse_number(f, "round", 0, 0, 99)
+            })
+            c.g.scene[i.to_u64()].conditions = move remaining
+            c.what = "${c.g.scene[i.to_u64()].name} ⸢is now⸣ ${lowercase_first(name)}"
+        },
+        "scene.heal" => {
+            let remaining: Vec<yarnbard.model.Condition> = []
+            for x in c.g.scene[i.to_u64()].conditions {
+                if x.name != yarnbard.model.field(f, "name") { remaining.push(x.clone()) }
+            }
+            c.g.scene[i.to_u64()].conditions = move remaining
+            c.what = "${c.g.scene[i.to_u64()].name} ⸢is no longer⸣ ${lowercase_first(yarnbard.model.field(f, "name"))}"
+        },
+        "scene.end" => {
+            c.g.scene = []
+            c.g.turn = 0
+            c.g.round = 0
+            c.log_roll(yarnbard.model.LogLine { who: "⸢Scene⸣", text: "⸢The scene ends.⸣" })
+            c.what = "⸢Ended the scene⸣"
+        },
+        _ => yarnbard.model.refuse("⸢Unknown command.⸣")?,
+    }
+}

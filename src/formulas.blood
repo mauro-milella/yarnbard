@@ -1,0 +1,730 @@
+/// The formula engine. It reads texts such as `1d20 + mod(strength) + weapon.bonus` and evaluates them.
+/// It has no side effects. Dice come from a seed, so tests can repeat any roll.
+namespace yarnbard.formulas
+
+/// The value of an expression: a number, or a text when `text` is true.
+pub struct Val { n: f64 = 0.0, t: str = "", text: bool = false }
+
+/// What a formula gives back, with the dice that were rolled on the way.
+pub struct Outcome { val: Val = Val {}, dice: Vec<yarnbard.model.Dice> = [], error: str = "" }
+
+/// What a formula can see. `locals` holds names that only apply here, such as `value`.
+pub struct Scope { me: yarnbard.model.Entity = yarnbard.model.Entity {}, entry: Option<yarnbard.model.Entity> = .None, target: Option<yarnbard.model.Entity> = .None, locals: Vec<(
+    str,
+    Val
+)> = [],
+    /// Who asked for the result. `own_formula` means this person wrote the formula, so it can only read what they can
+    /// see.
+    who: yarnbard.model.Viewer = yarnbard.model.Viewer { role: "gm" }, own_formula: bool = false }
+
+/// The parser. It evaluates while it reads, and `error` stays empty as long as everything is fine.
+struct Parser {
+    s: str,
+    i: u64 = 0,
+    seed: u64 = 0,
+    roll: bool = false,
+    duplicates: bool = false,
+    dice: Vec<yarnbard.model.Dice> = [],
+    error: str = "",
+    level: i64 = 0,
+    evaluate_nested: i64 = 0,
+    steps: i64 = 0,
+    dice_rolled: u64 = 0,
+    skip: bool = false,
+    who: yarnbard.model.Viewer = yarnbard.model.Viewer { role: "gm" },
+    own_formula: bool = false
+}
+
+fn num(n: f64) -> Val { Val { n: n } }
+fn shown_text(t: str) -> Val {
+    let n: f64 = std.num.parse_f64(t.trim()) catch { _ => return Val { t: t.clone(), text: true } }
+    num(n)
+}
+fn Parser.broken(mut p: Parser, why: str) -> Val { if p.error.is_empty() { p.error = why.clone() }; Val {} }
+
+/// A number without useless decimals.
+pub fn write(x: f64) -> str {
+    if !std.f64.is_finite(x) || std.f64.abs(x) > 1.0e15 { return "?" }
+    let c: i64 = std.f64.round(x * 100.0).to_i64()
+    let a: i64 = if c < 0 { -c } else { c }
+    let sign: str = if c < 0 { "-" } else { "" }
+    if a % 100 == 0 {
+        "$sign${a / 100}"
+    } else if a % 10 == 0 {
+        "$sign${a / 100}.${a % 100 / 10}"
+    } else {
+        "$sign${a / 100}.${if a % 100 < 10 { "0" } else { "" }}${a % 100}"
+    }
+}
+/// A number for people to read. The mark lets `language.blood` write the decimals with a comma in Italian.
+pub fn shown(x: f64) -> str { let t: str = write(x); if t.contains(".") { "⸢$t⸣" } else { t } }
+pub fn Val.shown_value(v: Val) -> str { if v.text { v.t.clone() } else { shown(v.n) } }
+pub fn Val.show_value(v: Val) -> str { if v.text { v.t.clone() } else { write(v.n) } }
+pub fn Val.whole(v: Val) -> i64 {
+    if std.f64.is_finite(v.n) && std.f64.abs(v.n) < 1.0e15 { std.f64.floor(v.n).to_i64() } else { 0 }
+}
+pub fn Val.is_true(v: Val) -> bool { if v.text { !v.t.is_empty() } else { v.n != 0.0 } }
+
+/// splitmix64
+@overflow(wrap)
+fn random_pick(mut p: Parser) -> u64 {
+    p.seed = p.seed + 11400714819323198485
+    let z: u64 = p.seed
+    z = (z ^ (z >> 30)) * 13787848793156543929
+    z = (z ^ (z >> 27)) * 10723151780598845931
+    z ^ (z >> 31)
+}
+
+fn letter(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_' }
+fn digit(b: u8) -> bool { b >= '0' && b <= '9' }
+fn Parser.here(p: Parser) -> u8 { if p.i < p.s.len() { p.s.byte(p.i) } else { 0 } }
+fn Parser.after(p: Parser, k: u64) -> u8 { if p.i + k < p.s.len() { p.s.byte(p.i + k) } else { 0 } }
+fn Parser.spaces(mut p: Parser) { while p.here() == ' ' || p.here() == '\t' || p.here() == '\n' { p.i += 1 } }
+
+/// Consumes the given sign and returns true if the text continues with it.
+fn Parser.sign(mut p: Parser, x: str) -> bool {
+    p.spaces()
+    // Compared byte by byte, because slicing the text inside an accented letter would trap and stop the program.
+    for k in 0..x.len() { if p.after(k) != x.byte(k) { return false } }
+    p.i += x.len()
+    true
+}
+
+/// Like `sign`, for a whole word.
+fn Parser.word(mut p: Parser, x: str) -> bool {
+    p.spaces()
+    let from: u64 = p.i
+    if !p.sign(x) { return false }
+    if letter(p.here()) || digit(p.here()) || p.here() == '.' || p.here() == '(' { p.i = from; return false }
+    true
+}
+
+fn Parser.name(mut p: Parser) -> str {
+    let from: u64 = p.i
+    while letter(p.here()) || digit(p.here()) { p.i += 1 }
+    p.s[from..p.i].clone()
+}
+
+fn Parser.whole(mut p: Parser) -> i64 {
+    let n: i64 = 0
+    while digit(p.here()) { if n < 1000000000 { n = n * 10 + (p.here() - '0').to_i64() }; p.i += 1 }
+    n
+}
+
+/// Typographic signs copied from a book count as their keyboard versions. Text inside quotes is left alone.
+fn normal(s: str) -> str {
+    let r: Vec<str> = []
+    let k: i64 = 0
+    for x in s.split("'") {
+        let y: str = x.clone()
+        if k % 2 == 0 {
+            for c in [
+                ("×", "*"),
+                ("·", "*"),
+                ("÷", "/"),
+                ("−", "-"),
+                ("–", "-"),
+                ("≥", ">="),
+                ("≤", "<="),
+                ("≠", "!="),
+                ("\u{a0}", " ")
+            ] {
+                y = y.replace(c.0, c.1)
+            }
+        }
+        r.push(y); k += 1
+    }
+    std.text.join(r, "'")
+}
+
+/// Edit distance between two words, used to suggest the right one.
+fn distance(a: str, b: str) -> u64 {
+    let line: Vec<u64> = []
+    for j in 0..b.len() + 1 { line.push(j) }
+    for i in 0..a.len() {
+        let before: u64 = line[0]
+        line[0] = i + 1
+        for j in 0..b.len() {
+            let over: u64 = line[j + 1]
+            let k: u64 = before + (if a.byte(i) == b.byte(j) { 0u64 } else { 1u64 })
+            if line[j] + 1 < k { k = line[j] + 1 }
+            if over + 1 < k { k = over + 1 }
+            line[j + 1] = k
+            before = over
+        }
+    }
+    line[b.len()]
+}
+
+const FUNCTIONS: [str; 9] = ["min", "max", "floor", "ceil", "round", "abs", "if", "count", "how_many"]
+
+/// The Italian names of what formulas can use. They work in every world, unless the author gave the same name to
+/// something else.
+const ITALIAN: [(str, str); 15] = [("giu", "floor"), ("su", "ceil"), ("tondo", "round"), ("ass", "abs"), ("se", "if"), (
+    "conta",
+    "count"
+), (
+    "quanti",
+    "how_many"
+),
+    ("bersaglio", "target"), ("voce", "item"), ("io", "me"), ("valore", "value"), ("nome", "name"), ("tiro", "roll"), ("quanti_bersagli", "target_count"), ("quale_bersaglio", "target_number")]
+
+fn in_english(m: yarnbard.model.World, a: Scope, name: str, is_function: bool) -> str {
+    let t: str = ""
+    for x in ITALIAN { if x.0 == name { t = x.1.clone() } }
+    if t.is_empty() { return name.clone() }
+    if is_function { for f in m.s.functions { if f.name == name { return name.clone() } } }
+    else {
+        let i: i64 = m.s.type_key(a.me.type_key)
+        if i >= 0 && m.s.types[i.to_u64()].field(name) >= 0 { return name.clone() }
+    }
+    t
+}
+
+fn definition_of(m: yarnbard.model.World, e: yarnbard.model.Entity, key: str) -> i64 {
+    let t: i64 = m.s.type_key(e.type_key)
+    if t < 0 { -1 } else { m.s.types[t.to_u64()].field(key) }
+}
+
+/// True when a formula contains `word.`, as in `target.life`. `c_target.damage` does not count.
+fn mentions(formula: str, word: str) -> bool {
+    let from: u64 = 0
+    while true {
+        let i: u64 = formula.find_from("$word.", from) ?? formula.len()
+        if i >= formula.len() { return false }
+        if i == 0 || !(letter(formula.byte(i - 1)) || digit(formula.byte(i - 1))) { return true }
+        from = i + 1
+    }
+    false
+}
+
+/// True when a formula reads the target or the item, also linked_value the functions of the author.
+pub fn reaches(m: yarnbard.model.World, type_key: str, formula: str, word: str, level: i64 = 0) -> bool {
+    if formula.trim().is_empty() || level > 5 { return false }
+    let other_name: str = if word == "item" { "voce" } else { "bersaglio" }
+    if mentions(formula, word) { return true }
+    if mentions(formula, other_name) && definition_of(
+        m,
+        yarnbard.model.Entity { type_key: type_key.clone() },
+        other_name
+    ) < 0 {
+        return true
+    }
+    for f in m.s.functions {
+        if formula.contains("${f.name}(") && reaches(m, type_key, f.formula, word, level + 1) { return true }
+    }
+    false
+}
+
+/// The message for a name nobody defined. Its suggestion never names a secret field.
+fn unknown(m: yarnbard.model.World, e: yarnbard.model.Entity, name: str) -> str {
+    if yarnbard.model.one_of(["target", "item", "me", "bersaglio", "voce", "io"], name) {
+        return "⸢\"{}\" must be followed by a dot and the name of a field.⸱${name}⸣"
+    }
+    let closest: str = ""
+    let best_distance: u64 = 3
+    let entries: Vec<str> = ["target", "item", "value"]
+    for f in FUNCTIONS { entries.push(f.clone()) }
+    for x in ITALIAN { entries.push(x.0.clone()) }
+    for f in m.s.functions { entries.push(f.name.clone()) }
+    let t: i64 = m.s.type_key(e.type_key)
+    if t >= 0 { for c in m.s.types[t.to_u64()].fields { if !c.secret { entries.push(c.key.clone()) } } }
+    for v in entries { let d: u64 = distance(name, v); if d < best_distance { best_distance = d; closest = v.clone() } }
+    if closest.is_empty() {
+        "⸢I do not know \"{}\".⸱${name}⸣"
+    } else {
+        "⸢I do not know \"{}\". Maybe you meant \"{}\".⸱${name}⸱${closest}⸣"
+    }
+}
+
+/// Evaluates another formula inside this one, for example the formula of a computed field.
+fn evaluate_nested(m: yarnbard.model.World, a: Scope, formula: str, mut p: Parser) -> Val {
+    if p.skip || !p.error.is_empty() { return Val {} }
+    if p.evaluate_nested > 30 { return p.broken("⸢The formula refers to itself.⸣") }
+    if formula.trim().is_empty() { return Val {} }
+    if formula.len() > 2000 { return p.broken("⸢The formula is too long.⸣") }
+    let was: str = p.s.clone()
+    let where_to: u64 = p.i
+    p.s = normal(formula); p.i = 0; p.evaluate_nested += 1
+    let v = expression(m, a, mut p)
+    p.spaces()
+    if p.i < p.s.len() {
+        let rest: str = p.s[p.i..p.s.len()].clone()
+        let _ = p.broken(if rest.starts_with(",") {
+            "⸢Use a dot for decimals, as in 0.5.⸣"
+        } else {
+            "⸢I cannot read the formula starting from \"{}\".⸱${rest}⸣"
+        })
+    }
+    p.s = was; p.i = where_to; p.evaluate_nested -= 1
+    v
+}
+
+/// Evaluates a formula written by the game's author. It may use secret fields, because players only receive the result.
+fn trusted(m: yarnbard.model.World, e: yarnbard.model.Entity, formula: str, mut p: Parser) -> Val {
+    let was: bool = p.own_formula
+    p.own_formula = false
+    let v = evaluate_nested(m, Scope { me: e.clone() }, formula, mut p)
+    p.own_formula = was
+    v
+}
+
+/// The maximum of a resource. A resource without a formula has no maximum.
+pub fn has_maximum(m: yarnbard.model.World, e: yarnbard.model.Entity, key: str) -> bool {
+    let t: i64 = m.s.type_key(e.type_key)
+    if t < 0 { return false }
+    let i: i64 = m.s.types[t.to_u64()].field(key)
+    i >= 0 && !m.s.types[t.to_u64()].fields[i.to_u64()].formula.trim().is_empty()
+}
+
+/// The value of a field of a sheet.
+fn get_value(m: yarnbard.model.World, e: yarnbard.model.Entity, key: str, mut p: Parser) -> Val {
+    if key == "name" { return Val { t: e.name.clone(), text: true } }
+    let t: i64 = m.s.type_key(e.type_key)
+    let i: i64 = if t < 0 { -1 } else { m.s.types[t.to_u64()].field(key) }
+    let raw: str = yarnbard.notes.open_part(e.get_value(key))
+    if i < 0 {
+        if key.ends_with("_max") && t >= 0 {
+            let base: str = key[0..key.len() - 4].clone()
+            let j: i64 = m.s.types[t.to_u64()].field(base)
+            if j >= 0 && !(p.own_formula && m.s.types[t.to_u64()].fields[j.to_u64()].secret) {
+                return trusted(m, e, m.s.types[t.to_u64()].fields[j.to_u64()].formula, mut p)
+            }
+        }
+        if !raw.is_empty() && !p.own_formula { return shown_text(raw) }
+        return p.broken(unknown(m, e, key))
+    }
+    if p.own_formula && m.s.types[t.to_u64()].fields[i.to_u64()].secret { return p.broken(unknown(m, e, key)) }
+    let kind: str = m.s.types[t.to_u64()].fields[i.to_u64()].kind.clone()
+    let formula: str = m.s.types[t.to_u64()].fields[i.to_u64()].formula.clone()
+    match kind {
+        "formula" => trusted(m, e, formula, mut p),
+        "roll" => {
+            // The formula of a "roll" field is written by the owner of the sheet, so it only sees what the owner sees.
+            let was: bool = p.own_formula
+            p.own_formula = !p.who.gm()
+            let v = evaluate_nested(m, Scope { me: e.clone() }, raw, mut p)
+            p.own_formula = was
+            v
+        },
+        "resource" => {
+            if raw.trim().is_empty() { return trusted(m, e, formula, mut p) }
+            // An unreadable value is not zero: the first hit would overwrite what is written there.
+            num(std.num.parse_f64(raw.trim().replace(",", ".")) catch {
+                _ => return p.broken("⸢The value \"{}\" of \"{}\" is not a number.⸱${raw}⸱${key}⸣")
+            })
+        },
+        "number" => num(std.num.parse_f64(raw.trim().replace(",", ".")) ?? 0.0),
+        "die" => num(std.num.parse_f64(raw.trim()) ?? 6.0),
+        "tick" => num(if raw == "true" || raw == "yes" || raw == "si" { 1.0 } else { 0.0 }),
+        "bonds" => num(yarnbard.model.linked_names(raw).len().to_f64()),
+        _ => shown_text(raw),
+    }
+}
+
+/// The sheet with this name, if the author of the formula may read it.
+fn seen(m: yarnbard.model.World, name: str, p: Parser) -> Option<yarnbard.model.Entity> {
+    let .Some(e) = m.find(name) else { return .None }
+    if p.own_formula && !yarnbard.notes.can_read(e, p.who) { .None } else { .Some(e) }
+}
+
+/// `weapon.damage`: a field of a linked sheet. With several links the values are added up.
+fn linked_value(m: yarnbard.model.World, a: Scope, base: str, key: str, mut p: Parser) -> Val {
+    if base == "me" { return get_value(m, a.me, key, mut p) }
+    if base == "item" {
+        match a.entry {
+            .Some(e) => return get_value(m, e, key, mut p),
+            .None => return if p.skip {
+                Val {}
+            } else {
+                p.broken("⸢There is no \"item\" here, because it only exists in actions that repeat for each link.⸣")
+            }
+        }
+    }
+    if base == "target" {
+        match a.target {
+            .Some(e) => return get_value(m, e, key, mut p),
+            .None => return if p.skip { Val {} } else { p.broken("⸢Choose a target.⸣") }
+        }
+    }
+    let t: i64 = m.s.type_key(a.me.type_key)
+    if t < 0
+        || m.s.types[t.to_u64()].field(base) < 0
+        || (p.own_formula && m.s.types[t.to_u64()].fields[m.s.types[t.to_u64()].field(base).to_u64()].secret) {
+        return p.broken(unknown(m, a.me, base))
+    }
+    // A name in double brackets inside ordinary text is not a link to follow.
+    let kind: str = m.s.types[t.to_u64()].fields[m.s.types[t.to_u64()].field(base).to_u64()].kind.clone()
+    if kind != "bond" && kind != "bonds" {
+        return p.broken("⸢The field \"{}\" does not lead to another sheet.⸱${base}⸣")
+    }
+    let names: Vec<str> = yarnbard.model.linked_names(yarnbard.notes.open_part(a.me.get_value(base)))
+    if names.len() == 1 {
+        match seen(m, names[0], p) { .Some(e) => return get_value(m, e, key, mut p), .None => return Val {} }
+    }
+    let running: f64 = 0.0
+    for n in names { if seen(m, n, p) is .Some(e) { let v = get_value(m, e, key, mut p); running += v.n } }
+    num(running)
+}
+
+/// `2d6`, `4d6t3` or `4d6k3` (keep the highest 3), `2d20b1` or `2d20l1` (keep the lowest), `3d6!` (reroll and add on a
+/// maximum), `4dF`.
+fn roll(m: yarnbard.model.World, a: Scope, how_many: i64, mut p: Parser) -> Val {
+    let is_fate: bool = p.here() == 'F'
+    let faces: i64 = 0
+    if is_fate { p.i += 1; faces = 3 }
+    else if p.here() == '%' { p.i += 1; faces = 100 }
+    else if p.here() == '(' {
+        p.i += 1
+        let v = expression(m, a, mut p)
+        faces = v.whole()
+        if !p.sign(")") { return p.broken("⸢A closing bracket is missing.⸣") }
+    } else { faces = p.whole() }
+    let limit: i64 = -1
+    let highest: bool = true
+    let explodes: bool = false
+    if p.here() == '!' { explodes = true; p.i += 1 }
+    if (p.here() == 't' || p.here() == 'b' || p.here() == 'k' || p.here() == 'l') && digit(p.after(1)) {
+        highest = p.here() == 't' || p.here() == 'k'
+        p.i += 1
+        limit = p.whole()
+    }
+    if p.skip { return Val {} }
+    if !p.roll { return p.broken("⸢Dice are only rolled with a roll or an action.⸣") }
+    let n: i64 = if p.duplicates { how_many * 2 } else { how_many }
+    if n < 0 || n > 200 || faces < 1 || faces > 10000 { return p.broken("⸢Too many dice, or a die without faces.⸣") }
+    if faces == 1 && explodes { return p.broken("⸢A die with one face would be rerolled forever.⸣") }
+    if p.dice_rolled + n.to_u64() > 1000 { return p.broken("⸢A single formula can roll at most a thousand dice.⸣") }
+    let d = yarnbard.model.Dice { faces: if is_fate { 0 } else { faces } }
+    let to_do: i64 = n
+    while to_do > 0 && d.values.len() < 400 {
+        let v: i64 = (random_pick(mut p) % faces.to_u64()).to_i64() + 1
+        d.values.push(if is_fate { v - 2 } else { v })
+        d.kept.push(true)
+        if !(explodes && v == faces) { to_do -= 1 }
+    }
+    if limit >= 0 {
+        let to_drop: i64 = d.values.len().to_i64() - limit
+        while to_drop > 0 {
+            let drop: i64 = -1
+            for i in 0..d.values.len() {
+                if !d.kept[i] { continue }
+                if drop < 0
+                    || (highest && d.values[i] < d.values[drop.to_u64()])
+                    || (!highest && d.values[i] > d.values[drop.to_u64()]) {
+                    drop = i.to_i64()
+                }
+            }
+            if drop >= 0 { d.kept[drop.to_u64()] = false }
+            to_drop -= 1
+        }
+    }
+    let running: i64 = 0
+    for i in 0..d.values.len() { if d.kept[i] { running += d.values[i] } }
+    p.dice_rolled += d.values.len()
+    p.dice.push(d)
+    num(running.to_f64())
+}
+
+/// `if(condition, value, otherwise)`. The branch that is not needed is parsed but not evaluated, so it rolls no dice
+/// and raises no calculation errors.
+fn conditional(m: yarnbard.model.World, a: Scope, mut p: Parser) -> Val {
+    let was: bool = p.skip
+    let r = Val {}
+    let holds: bool = expression(m, a, mut p).is_true()
+    for branch in 0..2 {
+        if !p.error.is_empty() { return Val {} }
+        if !p.sign(",") && !p.sign(";") { return p.broken("⸢\"if\" needs 3 values separated by commas.⸣") }
+        let required: bool = holds == (branch == 0)
+        p.skip = was || !required
+        let w = expression(m, a, mut p)
+        p.skip = was
+        if required { r = w }
+    }
+    if p.error.is_empty() && !p.sign(")") { return p.broken("⸢\"if\" needs 3 values separated by commas.⸣") }
+    r
+}
+
+/// Calls a built-in function, or one the game's author defined in the system.
+/// `typed` is the name as the person wrote it, for the messages.
+fn function(m: yarnbard.model.World, a: Scope, name: str, typed: str, mut p: Parser) -> Val {
+    if name == "if" { return conditional(m, a, mut p) }
+    let before: u64 = p.dice.len()
+    let arg: Vec<Val> = []
+    if !p.sign(")") {
+        while true {
+            arg.push(expression(m, a, mut p))
+            if !p.error.is_empty() { return Val {} }
+            if p.sign(")") { break }
+            if !p.sign(",") && !p.sign(";") { return p.broken("⸢A closing bracket is missing after \"{}\".⸱${typed}⸣") }
+        }
+    }
+    let needed: u64 = match name { "floor" | "ceil" | "round" | "abs" | "how_many" => 1u64, "count" => 2u64, _ => 0u64 }
+    if needed > 0 && arg.len() != needed {
+        return p.broken("⸢\"{}\" needs {} {}.⸱${typed}⸱${needed}⸱${if needed == 1 { "⸢value⸣" } else { "⸢values separated by commas⸣" }}⸣")
+    }
+    match name {
+        "floor" => num(std.f64.floor(arg[0].n)), "ceil" => num(std.f64.ceil(arg[0].n)), "round" => num(std.f64.floor(arg[0].n + 0.5)), "abs" => num(std.f64.abs(arg[0].n)),
+        "how_many" => arg[0].clone(),
+        "count" => {
+            // How many of the dice rolled in here reach the threshold.
+            let k: i64 = 0
+            for i in before..p.dice.len() {
+                for j in 0..p.dice[i].values.len() {
+                    if p.dice[i].kept[j] {
+                        if p.dice[i].values[j].to_f64() >= arg[1].n { k += 1 } else { p.dice[i].kept[j] = false }
+                    }
+                }
+            }
+            num(k.to_f64())
+        },
+        "min" | "max" => {
+            if arg.len() == 0 { return p.broken("⸢\"{}\" needs at least one value.⸱${typed}⸣") }
+            let r: f64 = arg[0].n
+            for v in arg { if (name == "min" && v.n < r) || (name == "max" && v.n > r) { r = v.n } }
+            num(r)
+        },
+        _ => {
+            for f in m.s.functions {
+                if f.name != name { continue }
+                if arg.len() != f.params.len() {
+                    return p.broken(if f.params.len() == 1 {
+                        "⸢\"{}\" needs one value.⸱${name}⸣"
+                    } else {
+                        "⸢\"{}\" needs {} values.⸱${name}⸱${f.params.len()}⸣"
+                    })
+                }
+                let b = Scope { me: a.me.clone(), entry: a.entry.clone(), target: a.target.clone() }
+                for i in 0..arg.len() { b.locals.push((f.params[i].clone(), arg[i].clone())) }
+                return evaluate_nested(m, b, f.formula, mut p)
+            }
+            p.broken(unknown(m, a.me, name))
+        },
+    }
+}
+
+/// One operand: a number, a text, dice, a name, a function call or a bracketed expression.
+fn element(m: yarnbard.model.World, a: Scope, mut p: Parser) -> Val {
+    if !p.error.is_empty() { return Val {} }
+    p.steps += 1
+    if p.steps > 20000 { return p.broken("⸢The formula needs too many calculations.⸣") }
+    p.spaces()
+    let b: u8 = p.here()
+    if b == '-' || b == '+' {
+        // Signs are read in a loop, without recursion: a thousand "-" in a row would exhaust the stack and kill the
+        // server.
+        let minus: bool = false
+        while p.here() == '-' || p.here() == '+' { if p.here() == '-' { minus = !minus }; p.i += 1; p.spaces() }
+        let v = element(m, a, mut p)
+        return if minus { num(-v.n) } else { v }
+    }
+    if b == '(' {
+        p.i += 1
+        let v = expression(m, a, mut p)
+        if !p.sign(")") { return p.broken("⸢A closing bracket is missing.⸣") }
+        // `(level)d6`: the number of dice is computed.
+        if p.here() == 'd' && (digit(p.after(1)) || p.after(1) == '(' || p.after(1) == '%' || p.after(1) == 'F') {
+            p.i += 1
+            return roll(m, a, v.whole(), mut p)
+        }
+        return v
+    }
+    if b == '\'' || b == '"' {
+        p.i += 1
+        let from: u64 = p.i
+        while p.i < p.s.len() && p.here() != b { p.i += 1 }
+        let t: str = p.s[from..p.i].clone()
+        p.i += 1
+        return Val { t: t, text: true }
+    }
+    if digit(b) {
+        let from: u64 = p.i
+        let n: i64 = p.whole()
+        if p.here() == 'd' && (digit(p.after(1)) || p.after(1) == '(' || p.after(1) == '%' || p.after(1) == 'F') {
+            p.i += 1
+            return roll(m, a, n, mut p)
+        }
+        if p.here() == '.' && digit(p.after(1)) { p.i += 1; let _ = p.whole() }
+        return num(std.num.parse_f64(p.s[from..p.i].clone()) ?? 0.0)
+    }
+    if b == 'd' && (digit(p.after(1)) || p.after(1) == '%' || (p.after(1) == '(')) {
+        p.i += 1
+        return roll(m, a, 1, mut p)
+    }
+    if letter(b) {
+        let name: str = p.name()
+        if p.here() == '(' { p.i += 1; return function(m, a, in_english(m, a, name, true), name, mut p) }
+        if p.here() == '.' && letter(p.after(1)) {
+            p.i += 1
+            let key: str = p.name()
+            return linked_value(m, a, in_english(m, a, name, false), key, mut p)
+        }
+        for l in a.locals { if l.0 == name { return l.1.clone() } }
+        let known: str = in_english(m, a, name, false)
+        for l in a.locals { if l.0 == known { return l.1.clone() } }
+        // The message about an unknown name repeats what the person typed.
+        if known != name && known != "name" && definition_of(m, a.me, known) < 0 {
+            return p.broken(unknown(m, a.me, name))
+        }
+        return get_value(m, a.me, known, mut p)
+    }
+    if b == 0 { return p.broken("⸢The formula ends too soon.⸣") }
+    let rest: str = p.s[p.i..p.s.len()].clone()
+    p.broken("⸢I cannot read the formula starting from \"{}\".⸱${rest}⸣")
+}
+
+fn product(m: yarnbard.model.World, a: Scope, mut p: Parser) -> Val {
+    let v = element(m, a, mut p)
+    while p.error.is_empty() {
+        if p.sign("*") { let w = element(m, a, mut p); v = num(v.n * w.n) }
+        else if p.sign("/") {
+            let w = element(m, a, mut p)
+            if p.skip { v = Val {}; continue }
+            if w.n == 0.0 { return p.broken("⸢You cannot divide by zero.⸣") }
+            v = num(v.n / w.n)
+        } else { break }
+    }
+    v
+}
+
+fn sum(m: yarnbard.model.World, a: Scope, mut p: Parser) -> Val {
+    let v = product(m, a, mut p)
+    while p.error.is_empty() {
+        if p.sign("+") { let w = product(m, a, mut p); v = num(v.n + w.n) }
+        else if p.sign("-") { let w = product(m, a, mut p); v = num(v.n - w.n) }
+        else { break }
+    }
+    v
+}
+
+fn equal(a: Val, b: Val) -> bool {
+    if a.text || b.text {
+        std.text.ascii_lower_str(a.show_value()) == std.text.ascii_lower_str(b.show_value())
+    } else {
+        a.n == b.n
+    }
+}
+fn truth(b: bool) -> Val { num(if b { 1.0 } else { 0.0 }) }
+
+fn comparison(m: yarnbard.model.World, a: Scope, mut p: Parser) -> Val {
+    let v = sum(m, a, mut p)
+    if !p.error.is_empty() { return v }
+    for op in [">=", "<=", "!=", "=", ">", "<"] {
+        if !p.sign(op) { continue }
+        let w = sum(m, a, mut p)
+        return match op {
+            ">=" => truth(v.n >= w.n),
+            "<=" => truth(v.n <= w.n),
+            ">" => truth(v.n > w.n),
+            "<" => truth(v.n < w.n),
+            "=" => truth(equal(v, w)),
+            _ => truth(!equal(v, w))
+        }
+    }
+    v
+}
+
+/// `and` binds tighter than `or`. The Italian `e` and `o` work too.
+fn joined(m: yarnbard.model.World, a: Scope, mut p: Parser) -> Val {
+    let v = comparison(m, a, mut p)
+    while p.error.is_empty() && (p.word("e") || p.word("and")) {
+        let w = comparison(m, a, mut p)
+        v = truth(v.is_true() && w.is_true())
+    }
+    v
+}
+
+fn expression(m: yarnbard.model.World, a: Scope, mut p: Parser) -> Val {
+    if p.level > 150 { return p.broken("⸢The formula is nested too deeply.⸣") }
+    p.level += 1
+    let v = joined(m, a, mut p)
+    while p.error.is_empty() && (p.word("o") || p.word("or")) {
+        let w = joined(m, a, mut p)
+        v = truth(v.is_true() || w.is_true())
+    }
+    p.level -= 1
+    v
+}
+
+fn tally(m: yarnbard.model.World, a: Scope, formula: str, move p: Parser) -> Outcome {
+    if formula.len() > 2000 { return Outcome { error: "⸢The formula is too long.⸣" } }
+    p.who = a.who.clone()
+    p.own_formula = a.own_formula && !a.who.gm()
+    let v = evaluate_nested(m, a, formula, mut p)
+    Outcome { val: v, dice: p.dice.clone(), error: p.error.clone() }
+}
+
+/// Evaluates without dice, for the fields of a sheet.
+pub fn evaluate(m: yarnbard.model.World, a: Scope, formula: str) -> Outcome { tally(m, a, formula, Parser { s: "" }) }
+
+/// Evaluates and rolls dice. With `duplicates` every group of dice is rolled twice, as in a critical hit.
+pub fn roll_formula(m: yarnbard.model.World, a: Scope, formula: str, seed: u64, duplicates: bool = false) -> Outcome {
+    tally(m, a, formula, Parser { s: "", seed: seed, roll: true, duplicates: duplicates })
+}
+
+/// The current value of a field.
+pub fn value(m: yarnbard.model.World, e: yarnbard.model.Entity, key: str) -> Outcome {
+    let p = Parser { s: "" }
+    let v = get_value(m, e, key, mut p)
+    Outcome { val: v, error: p.error.clone() }
+}
+
+/// A name formulas can read: "Hit points" becomes hit_points.
+pub fn key_from(name: str) -> str {
+    let s: str = std.text.ascii_lower_str(name.trim())
+    for x in [
+        ("à", "a"),
+        ("á", "a"),
+        ("À", "a"),
+        ("è", "e"),
+        ("é", "e"),
+        ("È", "e"),
+        ("ì", "i"),
+        ("í", "i"),
+        ("ò", "o"),
+        ("ó", "o"),
+        ("ù", "u"),
+        ("ú", "u")
+    ] {
+        s = s.replace(x.0, x.1)
+    }
+    let out: str = ""
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        if letter(b) || digit(b) { out.push_byte(b) } else if !out.is_empty() && !out.ends_with("_") { out.push("_") }
+    }
+    while out.ends_with("_") { out = out[0..out.len() - 1].clone() }
+    if out.is_empty() { return "field" }
+    // These names already mean something in formulas.
+    let is_taken: bool = digit(out.byte(0))
+        || (out.byte(0) == 'd' && out.len() > 1 && digit(out.byte(1)))
+        || yarnbard.model.one_of(
+            [
+                "e",
+                "o",
+                "me",
+                "name",
+                "item",
+                "value",
+                "target",
+                "type",
+                "visible",
+                "author",
+                "image",
+                "and",
+                "or",
+                "io",
+                "nome",
+                "voce",
+                "valore",
+                "bersaglio",
+                "tipo",
+                "visibile",
+                "autore",
+                "immagine"
+            ],
+            out
+        )
+        || yarnbard.model.one_of(FUNCTIONS, out)
+    if is_taken { "c_$out" } else { out }
+}

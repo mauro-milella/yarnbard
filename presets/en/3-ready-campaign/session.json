@@ -1,0 +1,110 @@
+{
+  "players": [
+    {
+      "id": 1,
+      "name": "Anna",
+      "sheet": "Characters/Brenna Oakshield.md"
+    },
+    {
+      "id": 2,
+      "name": "Bruno",
+      "sheet": "Characters/Silvan Moonsilver.md"
+    },
+    {
+      "id": 3,
+      "name": "Carla",
+      "sheet": "Characters/Ottavia Willow.md"
+    }
+  ],
+  "scene": [
+    {
+      "id": 4,
+      "path_in_vault": "Characters/Silvan Moonsilver.md",
+      "name": "Silvan Moonsilver",
+      "is_copy": false,
+      "init_score": 19,
+      "values": []
+    },
+    {
+      "id": 5,
+      "path_in_vault": "Monsters/Raider.md",
+      "name": "Raider 1",
+      "is_copy": true,
+      "init_score": 16,
+      "values": [
+        {
+          "name": "hit_points",
+          "value": "3"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "path_in_vault": "Characters/Brenna Oakshield.md",
+      "name": "Brenna Oakshield",
+      "is_copy": false,
+      "init_score": 14,
+      "values": []
+    },
+    {
+      "id": 7,
+      "path_in_vault": "Monsters/Raider.md",
+      "name": "Raider 2",
+      "is_copy": true,
+      "init_score": 11,
+      "values": []
+    },
+    {
+      "id": 8,
+      "path_in_vault": "Characters/Ottavia Willow.md",
+      "name": "Ottavia Willow",
+      "is_copy": false,
+      "init_score": 9,
+      "values": []
+    },
+    {
+      "id": 9,
+      "path_in_vault": "Monsters/Raider.md",
+      "name": "Raider 3",
+      "is_copy": true,
+      "init_score": 6,
+      "values": []
+    }
+  ],
+  "roll_log": [
+    {
+      "id": 10,
+      "who": "Scene",
+      "text": "Three raiders jump out of the overturned carts."
+    },
+    {
+      "id": 11,
+      "who": "Brenna Oakshield",
+      "text": "loses 5 hit points"
+    },
+    {
+      "id": 12,
+      "who": "Raider 1",
+      "text": "loses 4 hit points"
+    }
+  ],
+  "clocks": [
+    {
+      "id": 13,
+      "name": "Grukk's reinforcements arrive",
+      "filled": 1,
+      "sections": 4,
+      "visible": true
+    },
+    {
+      "id": 14,
+      "name": "The door opens",
+      "filled": 2,
+      "sections": 8,
+      "visible": false
+    }
+  ],
+  "round": 2,
+  "turn": 0,
+  "last_id": 14
+}

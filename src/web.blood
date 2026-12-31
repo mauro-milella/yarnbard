@@ -1,0 +1,1430 @@
+/// The server: access, worlds, pages, commands and files.
+/// Each world is a folder (an Obsidian vault) with `system.json` and its own database in `.yarnbard/session.db`.
+namespace yarnbard.web
+
+pub const APP_NAME: str = "Yarnbard"
+
+/// A change that can be undone: the previous data and, for each file, its text before and after. Empty means the file
+/// was not there.
+/// `created` and `removed` say whether the file was missing before or after, because an empty file is not a missing
+/// one.
+struct File { path_in_vault: str, before: str, after: str, created: bool = false, removed: bool = false }
+/// One change that can be undone. `s` and `g` are the system and the session as JSON.
+struct UndoStep { s: str, g: str, file: Vec<File>, what: str, when: i64 = 0 }
+fn copy_step(p: UndoStep) -> UndoStep {
+    UndoStep { s: p.s.clone(), g: p.g.clone(), file: p.file.clone(), what: p.what.clone(), when: p.when }
+}
+
+/// How many changes can be undone.
+const MAX_STEPS: u64 = 100
+
+/// A world in memory. `version` grows with every command, and the browser sends it back when it asks to undo.
+struct OpenWorld { name: str, s: yarnbard.model.GameSystem, g: yarnbard.model.Session, version: i64 = 0, past_changes: Vec<UndoStep> = [],
+    /// Changes that were undone and can be redone until a new one is made.
+    redo_steps: Vec<UndoStep> = [],
+    /// The fingerprint of `system.json` when the app last read or wrote it.
+    fingerprint: str = "",
+}
+
+/// `busy` is the time when the running command started, or 0. Commands run one at a time.
+/// `chosen`: the Game Master has opened or created a world since the app was started.
+struct ServerState { worlds: Vec<OpenWorld> = [], busy: i64 = 0, chosen: bool = false }
+
+const ROUTES: [str; 10] = [
+    "/",
+    "/world",
+    "/listing",
+    "/sheet",
+    "/builder",
+    "/generator",
+    "/create",
+    "/worlds",
+    "/guide",
+    "/options"
+]
+
+/// The theme chosen in the browser. Empty means light.
+fn theme(req: http.Request) -> str {
+    let t: str = http.Cookie.get(req.header("cookie") ?? "", "theme") ?? ""
+    if t == "dark" { t } else { "" }
+}
+
+/// The language of the interface, chosen in Options and kept by each browser. `YARNBARD_LANGUAGE=it` changes the one
+/// used when nobody has chosen.
+fn language_of(req: http.Request, otherwise: str) -> str {
+    // An open page says which language it was written in, because the cookie may have changed in another window.
+    let page: str = req.header("x-language") ?? ""
+    if yarnbard.model.one_of(["it", "en"], page) { return page.clone() }
+    let t: str = http.Cookie.get(req.header("cookie") ?? "", "language") ?? ""
+    if yarnbard.model.one_of(["it", "en"], t) { t } else { otherwise.clone() }
+}
+fn default_language() -> str needs {
+    std.sys.Host
+} {
+    if (std.os.env("YARNBARD_LANGUAGE") ?? "") == "it" { "it" } else { "en" }
+}
+
+/// The last step of every answer: the marked texts become Italian or English.
+fn localized(move r: http.Response, lang: str) -> http.Response needs { std.sys.Fs } {
+    let markup: bool = r.content_type.contains("text/html")
+    match r.body {
+        .Text(t) => {
+            if t.contains("⸢") { r.body = .Text(yarnbard.language.render(t, yarnbard.language.words_of(lang), markup)) }
+        },
+        _ => ()
+    }
+    r
+}
+
+/// The values of a form.
+fn form(text: str) -> Vec<(str, str)> {
+    let r: Vec<(str, str)> = []
+    for x in http.Form.parse(text) { r.push((x.0.clone(), yarnbard.language.without_marks(x.1))) }
+    r
+}
+
+fn text_of(b: [u8]) -> str { std.bytes.to_str(b) ?? "" }
+
+fn with_headers(move r: http.Response) -> http.Response {
+    r.with_header("X-Content-Type-Options", "nosniff").with_header("Referrer-Policy", "no-referrer").with_header("Cache-Control", "no-store")
+        .with_header(
+            "Content-Security-Policy",
+            "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        )
+}
+
+fn page_shell(
+    title: str,
+    body: html.Html,
+    fingerprint: str,
+    role: str,
+    theme: str,
+    world: str = "",
+    lang: str = "en"
+) -> http.Response {
+    let h = html"<html lang='$lang' class='$theme'><head><meta charset='utf-8'><meta name='viewport'
+        content='width=device-width, initial-scale=1'><title>$title</title><link rel='stylesheet'
+        href='/static/style.css'><link rel='icon' href='/static/icon.svg'></head><body class='$role'
+                data-world='$world'><div id='view' data-h='$fingerprint'>$body</div><dialog id='search'><input type='search'
+        placeholder='⸢Search the sheets⸣' aria-label='⸢Search⸣'><div class='results'></div></dialog><dialog id='new'
+        aria-label='⸢Create⸣'><button type='button' class='close' data-close-new='1'>⸢Close⸣</button><div
+        class='content'></div></dialog><dialog id='delete' aria-labelledby='delete-title'><form><h2
+        id='delete-title'></h2><p>⸢All the sheets, the pictures, the rules and the game in progress will be deleted, and the players of this world will no longer be able to enter.⸣</p><p
+        class='muted'>⸢The folder goes into⸣ <code>.trash</code>⸢, inside the folder of the worlds, and if you change your mind you can move it back by hand.⸣</p><label
+        class='field'><span>⸢To confirm, write the word⸣ <b>⸢delete⸣</b></span><input name='word' data-word='⸢delete⸣'
+        autocomplete='off' autocapitalize='off' spellcheck='false'></label><div class='row'><button class='strong'
+        disabled>⸢Delete the world⸣</button><button type='button'
+                data-close-delete='1'>⸢Leave everything as it is⸣</button></div></form></dialog><dialog id='confirm'
+        aria-labelledby='confirm-text'><p id='confirm-text'></p><div class='row'><button type='button' class='strong'
+                data-confirm='yes'></button><button type='button'
+                data-confirm='no'>⸢Leave everything as it is⸣</button></div></dialog><div id='tumble' hidden
+        aria-hidden='true'></div><div id='notices'
+        role='status'></div>${yarnbard.views.only_if(lang == "it", html"<script src='/static/it.js'></script>")}<script
+        src='/static/app.js'></script>${yarnbard.views.only_if(role == "gm", html"<script src='/static/tour.js'></script>")}</body></html>"
+    with_headers(http.Response.html(200, html.Html.raw_trusted("<!DOCTYPE html>${h.as_str()}")))
+}
+
+fn outside(lang: str) -> http.Response {
+    page_shell(
+        APP_NAME,
+        html"<main class='center'><h1>⸢You need an invitation⸣</h1><p>⸢Open the link that the Game Master sent you. If you are the Game Master, your link is written in the terminal where you started the app.⸣</p></main>",
+        "",
+        "outside",
+        "",
+        "",
+        lang
+    )
+}
+
+fn error(state: u16, text: str) -> http.Response { with_headers(http.Response.text(state, text.clone())) }
+
+fn mime_type(name: str) -> str {
+    let n: str = std.text.ascii_lower_str(name)
+    if n.ends_with(".png") {
+        "image/png"
+    } else if n.ends_with(".jpg") || n.ends_with(".jpeg") {
+        "image/jpeg"
+    } else if n.ends_with(".webp") {
+        "image/webp"
+    } else if n.ends_with(".css") {
+        "text/css; charset=utf-8"
+    } else if n.ends_with(".js") {
+        "text/javascript; charset=utf-8"
+    } else if n.ends_with(".svg") {
+        "image/svg+xml"
+    } else if n.ends_with(".woff2") { "font/woff2" }
+    else { "" }
+}
+
+/// Recognises an image from its first bytes and ignores the file name.
+fn image_format(b: [u8]) -> str {
+    if b.len < 16 { return "" }
+    if b[0] == 137 && b[1] == 80 && b[2] == 78 && b[3] == 71 { return "png" }
+    if b[0] == 255 && b[1] == 216 && b[2] == 255 { return "jpg" }
+    if b[0] == 82 && b[1] == 73 && b[2] == 70 && b[3] == 70 && b[8] == 87 && b[9] == 69 && b[10] == 66 && b[11] == 80 {
+        return "webp"
+    }
+    ""
+}
+
+// ---------------------------------------------------------------- disk
+
+/// An absurd number typed by hand in the file must not push the counter to its limit.
+const MAX_ID: i64 = 1000000000000
+
+fn vault_path(root: str, name: str) -> str { std.path.join(root, name) }
+
+/// Writes the session to the database of its world.
+fn save_session(vault: str, g: yarnbard.model.Session, version: i64) needs {
+    std.sys.Clock,
+    std.sys.Fs,
+    std.sys.Random
+} fails {
+    yarnbard.model.Rejected
+} {
+    let j: str = std.json.encode<yarnbard.model.Session>(g)
+    try {
+        provide { sql.sqlite.Open(std.path.join(vault, ".yarnbard/session.db"), .{}) } {
+            sql.exec_script("CREATE TABLE IF NOT EXISTS session(id INTEGER PRIMARY KEY, version INTEGER NOT NULL, json TEXT NOT NULL)")?
+            let _ = sql"INSERT INTO session(id, version, json) VALUES(1, $version, $j) ON CONFLICT(id) DO UPDATE SET version = excluded.version, json = excluded.json".exec()?
+        }
+    } catch { _ => yarnbard.model.refuse("⸢The game cannot be saved. Check the folder of the world.⸣")? }
+}
+
+/// Opens a world from disk. If the database is missing it starts from `session.json` or from scratch.
+fn open_from_disk(root: str, name: str) -> OpenWorld needs {
+    std.sys.Clock,
+    std.sys.Fs,
+    std.sys.Random,
+    std.sys.Stdio
+} fails {
+    yarnbard.model.Rejected
+} {
+    let vault: str = vault_path(root, name)
+    let text: str = std.sys.Fs.read_text(std.path.join(vault, "system.json")) catch {
+        _ => fail yarnbard.model.Rejected { reason: "⸢The file system.json is missing.⸣" }
+    }
+    let s = std.json.decode<yarnbard.model.GameSystem>(yarnbard.language.without_marks(text)) catch {
+        _ => fail yarnbard.model.Rejected { reason: "⸢The file system.json cannot be read.⸣" }
+    }
+    std.sys.Fs.make_dir_all(std.path.join(vault, ".yarnbard")) catch {
+        _ => fail yarnbard.model.Rejected { reason: "⸢The folder cannot be written to.⸣" }
+    }
+    let j: str = ""
+    let version: i64 = 0
+    try {
+        provide { sql.sqlite.Open(std.path.join(vault, ".yarnbard/session.db"), .{}) } {
+            sql.exec_script("CREATE TABLE IF NOT EXISTS session(id INTEGER PRIMARY KEY, version INTEGER NOT NULL, json TEXT NOT NULL)")?
+            j = sql"SELECT json FROM session WHERE id = 1".scalar<str>() ?? ""
+            version = sql"SELECT version FROM session WHERE id = 1".scalar<i64>() ?? 0
+        }
+    } catch { _ => fail yarnbard.model.Rejected { reason: "⸢The database cannot be opened.⸣" } }
+    let added: bool = j.is_empty()
+    if added { j = std.sys.Fs.read_text(std.path.join(vault, "session.json")) ?? "{}" }
+    let g = std.json.decode<yarnbard.model.Session>(j) catch {
+        _ => fail yarnbard.model.Rejected {
+            reason: "⸢The data of the game cannot be read. I have not changed anything.⸣"
+        }
+    }
+    s.last_id = yarnbard.model.clamp(s.last_id, 0, MAX_ID)
+    g.last_id = yarnbard.model.clamp(g.last_id, 0, MAX_ID)
+    if added || g.screen_token.is_empty() {
+        // The links of a sample session are created here, so no two worlds share them.
+        g.screen_token = yarnbard.commands.invite_token()
+        for i in 0..g.players.len() { g.players[i].token = yarnbard.commands.invite_token() }
+        version += 1
+        save_session(vault, g, version)?
+    }
+    if g.turn < 0 || g.turn >= g.scene.len().to_i64() { g.turn = 0 }
+    // The database can be edited by hand, and a value out of range would stop the server.
+    g.round = yarnbard.model.clamp(g.round, 0, 1000000)
+    for i in 0..g.clocks.len() {
+        g.clocks[i].sections = yarnbard.model.clamp(g.clocks[i].sections, 1, 100)
+        g.clocks[i].filled = yarnbard.model.clamp(g.clocks[i].filled, 0, g.clocks[i].sections)
+    }
+    for i in 0..g.roll_log.len() {
+        let whole: bool = true
+        for d in g.roll_log[i].dice { if d.values.len() != d.kept.len() { whole = false } }
+        if !whole { g.roll_log[i].dice = [] }
+    }
+    OpenWorld { name: name.clone(), s, g, version, fingerprint: yarnbard.notes.fingerprint(text) }
+}
+
+/// If `system.json` was changed outside the app, for example in a text editor, the version on disk wins.
+fn reload(state: std.sync.Shared<std.sync.Mutex<ServerState>>, root: str, name: str) needs {
+    std.sys.Clock,
+    std.sys.Fs
+} {
+    let .Some(now) = current_world(state, name) else { return }
+    let text: str = std.sys.Fs.read_text(std.path.join(vault_path(root, name), "system.json")) ?? ""
+    if text.is_empty() || yarnbard.notes.fingerprint(text) == now.fingerprint { return }
+    let s = std.json.decode<yarnbard.model.GameSystem>(yarnbard.language.without_marks(text)) catch { _ => return }
+    s.last_id = yarnbard.model.clamp(s.last_id, 0, MAX_ID)
+    if s.last_id < now.s.last_id { s.last_id = now.s.last_id }
+    let past = UndoStep {
+        s: std.json.encode<yarnbard.model.GameSystem>(now.s),
+        g: std.json.encode<yarnbard.model.Session>(now.g),
+        file: [],
+        what: "⸢The file system.json was changed outside the app⸣",
+        when: std.time.wall_ns()
+    }
+    std.sync.Shared.with_mutex(
+        state,
+        {
+            mut t => for i in 0..t.worlds.len() {
+                if t.worlds[i].name == name {
+                    t.worlds[i].s = s.clone()
+                    t.worlds[i].fingerprint = yarnbard.notes.fingerprint(text)
+                    t.worlds[i].past_changes.push(copy_step(past))
+                    t.worlds[i].version += 1
+                    t.worlds[i].redo_steps = []
+                }
+            }
+        }
+    )
+}
+
+fn world_folders(root: str) -> Vec<str> needs { std.sys.Fs } {
+    let r: Vec<str> = []
+    for v in std.sys.Fs.list(root) ?? [] {
+        if v.kind == .Dir
+            && !v.name.starts_with(".")
+            && (std.sys.Fs.exists(std.path.join(root, "${v.name}/system.json")) ?? false) {
+            r.push(v.name.clone())
+        }
+    }
+    r.sort()
+    r
+}
+
+/// The ready-made systems are written once for each language, with the same folder names.
+fn preset_folder(lang: str) -> str { "presets/$lang" }
+
+/// The presets plus the existing worlds, since a new world can start from those too.
+fn suggestions(worlds: [str], lang: str) -> Vec<yarnbard.views.Suggestion> needs { std.sys.Fs } {
+    let r: Vec<yarnbard.views.Suggestion> = []
+    for n in world_folders(preset_folder(lang)) {
+        let text: str = std.sys.Fs.read_text("${preset_folder(lang)}/$n/system.json") ?? "{}"
+        let s = std.json.decode<yarnbard.model.GameSystem>(yarnbard.language.without_marks(text)) catch {
+            _ => continue
+        }
+        r.push(yarnbard.views.Suggestion {
+            id: "preset:$n",
+            name: if s.preset.is_empty() { s.name.clone() } else { s.preset.clone() },
+            descr: s.descr.clone(),
+            example: s.example.clone(),
+            full: std.sys.Fs.exists("${preset_folder(lang)}/$n/world") ?? false
+        })
+    }
+    for n in worlds {
+        r.push(yarnbard.views.Suggestion {
+            id: "world:$n",
+            name: n.clone(),
+            descr: "⸢It contains the same rules and templates as a world you have already created.⸣",
+            full: true
+        })
+    }
+    r
+}
+
+fn copy_notes(from: str, a: str, level: i64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if level > 6 { return }
+    std.sys.Fs.make_dir_all(a)?
+    for v in std.sys.Fs.list(from)? {
+        if v.name.starts_with(".") || v.name == "system.json" || v.name == "session.json" { continue }
+        let x: str = std.path.join(from, v.name)
+        let y: str = std.path.join(a, v.name)
+        if v.kind == .Dir {
+            copy_notes(x, y, level + 1)?
+        } else if v.kind == .File {
+            let _ = std.sys.Fs.copy_file(x, y)?
+        }
+    }
+}
+
+/// Creates a world from a preset or from another world.
+fn new_world(root: str, f: [(str, str)], lang: str) -> str needs {
+    std.sys.Clock,
+    std.sys.Fs
+} fails {
+    yarnbard.model.Rejected
+} {
+    let name: str = yarnbard.notes.file_name(yarnbard.model.field(f, "name"))
+    if name.is_empty() { yarnbard.model.refuse("⸢Write the name of the world.⸣")? }
+    let vault: str = vault_path(root, name)
+    if std.sys.Fs.exists(vault) ?? true {
+        yarnbard.model.refuse("⸢There is already a folder called \"{}\". Choose another name.⸱${name}⸣")?
+    }
+    let from: str = yarnbard.model.field(f, "from")
+    let full: bool = yarnbard.model.field(f, "full") != "no"
+    let source: str = ""
+    for n in world_folders(preset_folder(lang)) { if from == "preset:$n" { source = "${preset_folder(lang)}/$n" } }
+    for n in world_folders(root) { if from == "world:$n" { source = vault_path(root, n) } }
+    if source.is_empty() { yarnbard.model.refuse("⸢Choose which system to start from.⸣")? }
+    // It is prepared in a hidden folder, so a half-copied world never shows up in the list.
+    let here: str = std.path.join(root, ".new-${std.time.wall_ns()}")
+    try {
+        let s = std.json.decode<yarnbard.model.GameSystem>(std.sys.Fs.read_text(std.path.join(source, "system.json"))?)?
+        s.name = name.clone()
+        s.example = ""
+        std.sys.Fs.make_dir_all(here)?
+        if full && (!from.starts_with("preset:") || (std.sys.Fs.exists("$source/world") ?? false)) {
+            copy_notes(if from.starts_with("preset:") { "$source/world" } else { source }, here, 0)?
+            if from.starts_with("preset:") {
+                std.sys.Fs.write_atomic(
+                    std.path.join(here, "session.json"),
+                    std.sys.Fs.read_text("$source/session.json") ?? "{}"
+                )?
+            }
+        }
+        for t in s.types { std.sys.Fs.make_dir_all(std.path.join(here, yarnbard.notes.file_name(t.plural)))? }
+        std.sys.Fs.make_dir_all(std.path.join(here, "Images"))?
+        std.sys.Fs.write_atomic(
+            std.path.join(here, "system.json"),
+            std.json.encode_pretty<yarnbard.model.GameSystem>(s)
+        )?
+        std.sys.Fs.rename(here, vault)?
+    } catch {
+        _ => {
+            std.sys.Fs.remove_tree(here) catch { _ => () }
+            yarnbard.model.refuse("⸢The world cannot be created. Check the folder of the worlds.⸣")?
+        }
+    }
+    name
+}
+
+// ---------------------------------------------------------------- state
+
+fn copy_world(m: OpenWorld) -> OpenWorld {
+    OpenWorld {
+        name: m.name.clone(),
+        s: m.s.clone(),
+        g: m.g.clone(),
+        version: m.version,
+        fingerprint: m.fingerprint.clone()
+    }
+}
+
+fn current_world(state: std.sync.Shared<std.sync.Mutex<ServerState>>, name: str) -> Option<OpenWorld> {
+    std.sync.Shared.with_mutex(state, { mut s =>
+        let r: Option<OpenWorld> = .None
+        for m in s.worlds { if m.name == name { r = .Some(copy_world(m)) } }
+        r
+    })
+}
+
+/// The latest changes, most recent first, and the one that can be redone.
+fn recent_of(state: std.sync.Shared<std.sync.Mutex<ServerState>>, name: str) -> (Vec<str>, str) {
+    std.sync.Shared.with_mutex(state, { mut s =>
+        let r: Vec<str> = []
+        let after: str = ""
+        for m in s.worlds {
+            if m.name != name { continue }
+            let i: u64 = m.past_changes.len()
+            while i > 0 && r.len() < 12 { i -= 1; r.push(m.past_changes[i].what.clone()) }
+            if m.redo_steps.len() > 0 { after = m.redo_steps[m.redo_steps.len() - 1].what.clone() }
+        }
+        (r, after)
+    })
+}
+
+/// Waits for its turn. After a minute, a command that got stuck no longer blocks the others.
+fn take_lock(state: std.sync.Shared<std.sync.Mutex<ServerState>>) -> bool needs { std.sys.Clock } {
+    for _lap in 0..3000 {
+        let now: i64 = std.time.wall_ns()
+        let mine: bool = std.sync.Shared.with_mutex(
+            state,
+            { mut s => if s.busy == 0 || now - s.busy > 60000000000 { s.busy = now; true } else { false } }
+        )
+        if mine { return true }
+        std.time.sleep(std.time.millis(4))
+    }
+    false
+}
+fn release_lock(state: std.sync.Shared<std.sync.Mutex<ServerState>>) {
+    std.sync.Shared.with_mutex(state, { mut s => s.busy = 0 })
+}
+
+/// The world shown by the page that sent the request. With two tabs open on two worlds, each stays in its own.
+fn world_of_page(req: http.Request) -> str {
+    let m: str = req.header("x-world") ?? ""
+    if m.is_empty() { "" } else { yarnbard.model.field(http.Form.parse("m=$m"), "m") }
+}
+
+fn who_is(
+    state: std.sync.Shared<std.sync.Mutex<ServerState>>,
+    key: str,
+    req: http.Request
+) -> (yarnbard.model.Viewer, str) {
+    let cookies: str = req.header("cookie") ?? ""
+    let t: str = http.Cookie.get(cookies, "yarnbard") ?? ""
+    let page: str = world_of_page(req)
+    identify(
+        state,
+        key,
+        t,
+        if page.is_empty() {
+            yarnbard.model.field(http.Form.parse("m=${http.Cookie.get(cookies, "world") ?? ""}"), "m")
+        } else {
+            page
+        }
+    )
+}
+
+/// Who holds this token, and in which world.
+fn identify(
+    state: std.sync.Shared<std.sync.Mutex<ServerState>>,
+    key: str,
+    t: str,
+    chosen: str
+) -> (yarnbard.model.Viewer, str) {
+    if t.len() < 20 { return (yarnbard.model.Viewer {}, "") }
+    std.sync.Shared.with_mutex(state, { mut s =>
+        if t == key {
+            // If the world in use is gone, go back to the list and never open another one silently.
+            let which: str = if s.worlds.len() > 0 && chosen.is_empty() { s.worlds[0].name.clone() } else { "" }
+            for m in s.worlds { if m.name == chosen { which = m.name.clone() } }
+            return (yarnbard.model.Viewer { role: "gm", name: "Game Master" }, which)
+        }
+        for m in s.worlds {
+            if t == m.g.screen_token { return (yarnbard.model.Viewer { role: "screen" }, m.name.clone()) }
+            for g in m.g.players {
+                if t == g.token {
+                    return (
+                        yarnbard.model.Viewer {
+                            role: "character",
+                            name: g.name.clone(),
+                            id: g.id,
+                            sheet: g.sheet.clone()
+                        },
+                        m.name.clone()
+                    )
+                }
+            }
+        }
+        (yarnbard.model.Viewer {}, "")
+    })
+}
+
+/// Writes the files of a change and remembers how they were. A removed file goes to the vault's trash.
+/// If one of them cannot be written, all the others are restored.
+fn write_file(vault: str, file: [yarnbard.play.WrittenFile]) -> Vec<File> needs {
+    std.sys.Clock,
+    std.sys.Fs
+} fails {
+    std.sys.IoError
+} {
+    let r: Vec<File> = []
+    write_all(vault, file, mut r) catch { x => { restore(vault, r); fail x } }
+    r
+}
+
+/// Writes the files one by one and records in `r` what they held before, so the caller can put them back.
+fn write_all(vault: str, file: [yarnbard.play.WrittenFile], mut r: Vec<File>) needs {
+    std.sys.Clock,
+    std.sys.Fs
+} fails {
+    std.sys.IoError
+} {
+    for x in file {
+        let full: str = std.path.join(vault, x.path_in_vault)
+        let before: str = std.sys.Fs.read_text(full) ?? ""
+        let existed_before: bool = std.sys.Fs.exists(full)?
+        let done = File {
+            path_in_vault: x.path_in_vault.clone(),
+            before: before,
+            after: if x.is_deleted { "" } else { x.text.clone() },
+            created: !existed_before,
+            removed: x.is_deleted
+        }
+        if x.is_deleted {
+            if !existed_before { continue }
+            std.sys.Fs.make_dir_all(std.path.join(vault, ".trash"))?
+            let parts: Vec<str> = x.path_in_vault.split("/")
+            let name: str = parts[parts.len() - 1].clone()
+            // With the date in front, a very long name would exceed what the disk accepts.
+            if name.len() > 200 { name = "${name[0..name.floor_char_boundary(200)]}.md" }
+            std.sys.Fs.rename(full, std.path.join(vault, ".trash/${std.time.wall_ns() / 1000000} $name"))?
+        } else {
+            std.sys.Fs.make_dir_all(std.path.parent(full) ?? vault)?
+            std.sys.Fs.write_atomic(full, x.text)?
+        }
+        r.push(done)
+    }
+}
+
+/// Puts the files back as they were when a command cannot be completed.
+fn restore(vault: str, file: [File]) needs { std.sys.Clock, std.sys.Fs } {
+    let back: Vec<yarnbard.play.WrittenFile> = []
+    for x in file {
+        back.push(yarnbard.play.WrittenFile {
+            path_in_vault: x.path_in_vault.clone(),
+            text: x.before.clone(),
+            is_deleted: x.created
+        })
+    }
+    let written: Vec<File> = []
+    write_all(vault, back, mut written) catch { _ => return }
+}
+
+/// Two saves are merged only if the second starts where the first ended. If Obsidian changed the file in between they
+/// stay two steps.
+fn merged_after(before: [File], after: [File]) -> bool {
+    if before.len != after.len { return false }
+    for k in 0..before.len {
+        if before[k].path_in_vault != after[k].path_in_vault || before[k].after != after[k].before { return false }
+    }
+    true
+}
+
+/// Puts a changed world in place and saves it. An empty `what` means the change cannot be undone.
+fn put(
+    state: std.sync.Shared<std.sync.Mutex<ServerState>>,
+    root: str,
+    was: OpenWorld,
+    s: yarnbard.model.GameSystem,
+    g: yarnbard.model.Session,
+    file: Vec<File>,
+    what: str,
+    merge: bool
+)
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { yarnbard.model.Rejected }
+{
+    let vault: str = vault_path(root, was.name)
+    let before: str = std.json.encode<yarnbard.model.GameSystem>(was.s)
+    let fingerprint: str = was.fingerprint.clone()
+    let where_to: str = std.path.join(vault, "system.json")
+    let earlier: str = ""
+    if std.json.encode<yarnbard.model.GameSystem>(s) != before {
+        earlier = std.sys.Fs.read_text(where_to) ?? ""
+        // A file edited by hand and left with an error must not be lost.
+        if yarnbard.notes.fingerprint(earlier) != fingerprint {
+            yarnbard.model.refuse("⸢The file system.json was changed outside the app and contains an error, so I will not overwrite it. Correct it and try again.⸣")?
+        }
+        let text: str = std.json.encode_pretty<yarnbard.model.GameSystem>(s)
+        std.sys.Fs.write_atomic(where_to, text) catch {
+            _ => yarnbard.model.refuse("⸢The file system.json cannot be written.⸣")?
+        }
+        fingerprint = yarnbard.notes.fingerprint(text)
+    }
+    save_session(vault, g, was.version + 1) catch { x => {
+        // If the game state cannot be saved the system file goes back too, otherwise the command would be half done.
+        if !earlier.is_empty() { std.sys.Fs.write_atomic(where_to, earlier) catch { _ => () } }
+        fail x
+    } }
+    let now: i64 = std.time.wall_ns()
+    let past = UndoStep {
+        s: before,
+        g: std.json.encode<yarnbard.model.Session>(was.g),
+        file: file.clone(),
+        what: what.clone(),
+        when: now
+    }
+    std.sync.Shared.with_mutex(state, { mut t =>
+        for i in 0..t.worlds.len() {
+            if t.worlds[i].name != was.name { continue }
+            t.worlds[i].s = s.clone()
+            t.worlds[i].g = g.clone()
+            t.worlds[i].version = was.version + 1
+            t.worlds[i].fingerprint = fingerprint.clone()
+            if what.is_empty() { continue }
+            t.worlds[i].redo_steps = []
+            // Typing produces many saves, and only one undo step is kept for all of them.
+            let n: u64 = t.worlds[i].past_changes.len()
+            if merge
+                && n > 0
+                && t.worlds[i].past_changes[n - 1].what == what
+                && now - t.worlds[i].past_changes[n - 1].when < 300000000000
+                && merged_after(t.worlds[i].past_changes[n - 1].file, file) {
+                for k in 0..file.len() { t.worlds[i].past_changes[n - 1].file[k].after = file[k].after.clone() }
+                t.worlds[i].past_changes[n - 1].when = now
+            } else { t.worlds[i].past_changes.push(copy_step(past)) }
+            if t.worlds[i].past_changes.len() > MAX_STEPS {
+                let rest: Vec<UndoStep> = []
+                for k in 1..t.worlds[i].past_changes.len() { rest.push(copy_step(t.worlds[i].past_changes[k])) }
+                t.worlds[i].past_changes = move rest
+            }
+        }
+    })
+}
+
+fn seed() -> u64 needs { std.sys.Random, std.sys.Clock } {
+    let r: u64 = std.time.wall_ns().to_u64()
+    for x in std.sys.Random.bytes(7) ?? [] { r = (r % 72057594037927936) * 256 + x.to_u64() }
+    r
+}
+
+/// Runs a play or build command. Returns the page to open, or an empty string to stay on the same one.
+fn execute(
+    state: std.sync.Shared<std.sync.Mutex<ServerState>>,
+    root: str,
+    name: str,
+    who: yarnbard.model.Viewer,
+    f: [(str, str)],
+    lang: str
+) -> str
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { yarnbard.model.Rejected }
+{
+    let .Some(now) = current_world(state, name) else { yarnbard.model.refuse("⸢Open a world first.⸣")?; return "" }
+    let vault: str = vault_path(root, name)
+    let c = yarnbard.play.Change {
+        m: yarnbard.model.world(now.s, yarnbard.notes.all_entities(vault, now.s)),
+        g: now.g.clone(),
+        vault: vault.clone(),
+        seed: seed(),
+        words: yarnbard.language.words_of(lang)
+    }
+    yarnbard.commands.run_command(mut c, who, f)?
+    let file = write_file(vault, c.file) catch {
+        _ => fail yarnbard.model.Rejected { reason: "⸢The file cannot be written. Check the folder of the world.⸣" }
+    }
+    put(
+        state,
+        root,
+        now,
+        c.m.s,
+        c.g,
+        file.clone(),
+        if c.what.is_empty() { "⸢A change⸣" } else { c.what.clone() },
+        yarnbard.model.field(f, "alive") == "1"
+    ) catch {
+        yarnbard.model.Rejected { reason } => { restore(vault, file); fail yarnbard.model.Rejected { reason } }
+    }
+    c.where_to.clone()
+}
+
+/// Goes back to before the last change or, with `redo`, reapplies the one that was undone. If a file has changed since,
+/// for example
+/// in Obsidian, it touches nothing. With `skip` it drops that change from the list and leaves everything as it is.
+fn undo(
+    state: std.sync.Shared<std.sync.Mutex<ServerState>>,
+    root: str,
+    name: str,
+    view_of: i64,
+    redo: bool,
+    skip: bool
+) -> str needs {
+    std.sys.Clock,
+    std.sys.Fs,
+    std.sys.Random,
+    std.sys.Stdio
+} fails {
+    yarnbard.model.Rejected
+} {
+    let .Some(now) = current_world(state, name) else { yarnbard.model.refuse("⸢Open a world first.⸣")?; return "" }
+    if view_of != now.version && view_of != -2 {
+        yarnbard.model.refuse("⸢Something else has changed in the meantime. Look at the last change again.⸣")?
+    }
+    let taken: Option<UndoStep> = std.sync.Shared.with_mutex(state, { mut s =>
+        let r: Option<UndoStep> = .None
+        for m in s.worlds {
+            if m.name == name {
+                let n: u64 = if redo { m.redo_steps.len() } else { m.past_changes.len() }
+                if n > 0 { r = .Some(copy_step(if redo { m.redo_steps[n - 1] } else { m.past_changes[n - 1] })) }
+            }
+        }
+        r
+    })
+    let .Some(p) = taken else {
+        yarnbard.model.refuse(if redo { "⸢There is nothing to redo.⸣" } else { "⸢There is nothing else to undo.⸣" })?
+        return ""
+    }
+    let vault: str = vault_path(root, name)
+    let opposite = UndoStep {
+        s: std.json.encode<yarnbard.model.GameSystem>(now.s),
+        g: std.json.encode<yarnbard.model.Session>(now.g),
+        file: [],
+        what: p.what.clone(),
+        when: std.time.wall_ns()
+    }
+    if !skip {
+        for x in p.file {
+            if (std.sys.Fs.read_text(std.path.join(vault, x.path_in_vault)) ?? "") != x.after {
+                fail yarnbard.model.Rejected {
+                    reason: "$SKIP_PREFIX ⸢The sheet \"{}\" was also changed outside the app, and undoing would lose those changes.⸱${x.path_in_vault}⸣"
+                }
+            }
+            opposite.file.push(File {
+                path_in_vault: x.path_in_vault.clone(),
+                before: x.after.clone(),
+                after: x.before.clone(),
+                created: x.removed,
+                removed: x.created
+            })
+        }
+        let s = std.json.decode<yarnbard.model.GameSystem>(p.s) catch {
+            _ => fail yarnbard.model.Rejected { reason: "⸢This cannot be undone.⸣" }
+        }
+        let g = std.json.decode<yarnbard.model.Session>(p.g) catch {
+            _ => fail yarnbard.model.Rejected { reason: "⸢This cannot be undone.⸣" }
+        }
+        // Numbers already used never become free again.
+        if now.s.last_id > s.last_id { s.last_id = now.s.last_id }
+        if now.g.last_id > g.last_id { g.last_id = now.g.last_id }
+        let back: Vec<yarnbard.play.WrittenFile> = []
+        for x in p.file {
+            back.push(yarnbard.play.WrittenFile {
+                path_in_vault: x.path_in_vault.clone(),
+                text: x.before.clone(),
+                is_deleted: x.created
+            })
+        }
+        let written = write_file(vault, back) catch {
+            _ => fail yarnbard.model.Rejected { reason: "⸢The file cannot be written.⸣" }
+        }
+        put(state, root, now, s, g, [], "", false) catch {
+            yarnbard.model.Rejected { reason } => { restore(vault, written); fail yarnbard.model.Rejected { reason } }
+        }
+    }
+    std.sync.Shared.with_mutex(state, { mut t => for i in 0..t.worlds.len() {
+        if t.worlds[i].name != name { continue }
+        if redo {
+            let _ = t.worlds[i].redo_steps.remove(t.worlds[i].redo_steps.len() - 1) ?? copy_step(p)
+            if !skip { t.worlds[i].past_changes.push(copy_step(opposite)) }
+        }
+        // After skipping a sheet that was renamed, the older changes would no longer know where to find it.
+        else if skip && skip_moved_steps(p.file) { t.worlds[i].past_changes = [] }
+        else {
+            let _ = t.worlds[i].past_changes.remove(t.worlds[i].past_changes.len() - 1) ?? copy_step(p)
+            if !skip { t.worlds[i].redo_steps.push(copy_step(opposite)) }
+        }
+    } })
+    p.what.clone()
+}
+fn skip_moved_steps(file: [File]) -> bool { for x in file { if x.created || x.removed { return true } }; false }
+/// Prefix of the rejection sent for a change that can only be skipped.
+const SKIP_PREFIX: str = "[skip]"
+
+// ---------------------------------------------------------------- pages
+
+/// Gathers what the page needs for this person. `notes` is already filtered and redacted, while `m` and `g` hold the
+/// whole world,
+/// so anything a player sees has to come from `notes`, `readable` or `unredacted`.
+fn compose(
+    state: std.sync.Shared<std.sync.Mutex<ServerState>>,
+    root: str,
+    name: str,
+    who: yarnbard.model.Viewer,
+    path_in_vault: str,
+    q: [(str, str)],
+    host: str,
+    lang: str
+) -> yarnbard.views.Page needs {
+    std.sys.Fs
+} {
+    let now = current_world(state, name) ?? OpenWorld {
+        name: "",
+        s: yarnbard.model.GameSystem {},
+        g: yarnbard.model.Session {}
+    }
+    let vault: str = vault_path(root, name)
+    let all_entities: Vec<yarnbard.model.Entity> = if name.is_empty() {
+        []
+    } else {
+        yarnbard.notes.all_entities(vault, now.s)
+    }
+    let p = yarnbard.views.Page {
+        notes: yarnbard.notes.readable_ones(
+            all_entities,
+            now.s,
+            who
+        ), m: yarnbard.model.world(now.s, all_entities), g: now.g.clone(), who: who.clone(),
+        path_in_vault: path_in_vault.clone(), q: q.to_vec(), host: host.clone(), lang: lang.clone(), vault: vault, version: now.version, open_world: name.clone(),
+    }
+    if who.gm() {
+        let (recent, after) = recent_of(state, name)
+        p.recent = recent; p.after = after
+        if path_in_vault == "/worlds" || path_in_vault == "/guide" { p.worlds = world_folders(root) }
+        if path_in_vault == "/worlds" { p.suggestions = suggestions(p.worlds, lang) }
+    }
+    if path_in_vault == "/guide" {
+        p.guide = std.sys.Fs.read_text(if who.gm() {
+            "locales/$lang/guide-gm.md"
+        } else {
+            "locales/$lang/guide-players.md"
+        }) ?? ""
+    }
+    p
+}
+
+/// An image is served if it belongs to a sheet this person can read, or if it is the portrait of someone in the scene.
+fn sees_image(
+    state: std.sync.Shared<std.sync.Mutex<ServerState>>,
+    root: str,
+    name: str,
+    who: yarnbard.model.Viewer,
+    file: str
+) -> bool needs {
+    std.sys.Fs
+} {
+    let .Some(now) = current_world(state, name) else { return false }
+    let all_entities = yarnbard.notes.all_entities(vault_path(root, name), now.s)
+    for e in all_entities {
+        if e.image == file { for x in now.g.scene { if x.path_in_vault == e.path_in_vault { return true } } }
+    }
+    for e in yarnbard.notes.readable_ones(all_entities, now.s, who) {
+        if e.image == file || e.body.contains(file) { return true }
+        for v in e.values { if v.1.contains(file) { return true } }
+    }
+    false
+}
+
+/// The pages that can be opened even when no world is open.
+fn is_general_path(path: str) -> bool { path == "/worlds" || path == "/guide" || path == "/options" }
+
+/// Picks the function that draws the requested page.
+fn view(p: yarnbard.views.Page) -> html.Html {
+    if p.who.role == "screen" { return html"<main class='screen' id='center'>${yarnbard.views.screen(p)}</main>" }
+    let body: html.Html = match p.path_in_vault {
+        "/listing" => yarnbard.views.sheet_list(p), "/sheet" => yarnbard.views.sheet(p), "/builder" => yarnbard.views.builder_page(p),
+        "/generator" => if p.who.gm() {
+            yarnbard.views.tables(p)
+        } else {
+            html"<h1>⸢Random generator⸣</h1><p>⸢This page belongs to the Game Master.⸣</p>"
+        },
+        "/create" => yarnbard.views.create(p), "/worlds" => yarnbard.views.worlds(p), "/options" => yarnbard.views.options_page(p),
+        "/world" => if p.who.gm() {
+            yarnbard.views.world_page(p)
+        } else {
+            html"<h1>⸢Players and world⸣</h1><p>⸢This page belongs to the Game Master.⸣</p>"
+        },
+        "/guide" => yarnbard.views.guide(p),
+        _ => yarnbard.views.home(p),
+    }
+    let color: str = yarnbard.views.color(p)
+    html"${yarnbard.views.navigation(p)}<main id='center'
+                class='$color page-${p.path_in_vault.replace("/", "")}'>$body</main><div
+        class='beside $color'>${yarnbard.views.side(p)}</div>"
+}
+
+fn initial_state(worlds: Vec<OpenWorld>) -> std.sync.Shared<std.sync.Mutex<ServerState>> {
+    std.sync.Shared.new_mutex<ServerState>(ServerState { worlds: worlds.clone() })
+}
+
+pub layer App(root: str, key: str, worlds: Vec<OpenWorld>, language: str): http.App needs {
+    std.sys.Fs,
+    std.sys.Random,
+    std.sys.Clock,
+    std.sys.Stdio
+} {
+    let state: std.sync.Shared<std.sync.Mutex<ServerState>> = initial_state(worlds)
+
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        let n: u32 = 100
+        for p in ROUTES { b.add(.Get, p, n)?; n += 1 }
+        b.add(.Get, "/view", 1)?
+        b.add(.Post, "/action", 2)?
+        b.add(.Get, "/enter", 3)?
+        b.add(.Post, "/undo", 4)?
+        b.add(.Get, "/file/{name}", 5)?
+        b.add(.Get, "/static/{name}", 6)?
+        b.add(.Post, "/upload", 7)?
+        b.add(.Post, "/note", 8)?
+        b.add(.Get, "/search", 9)?
+        b.add(.Get, "/export", 10)?
+        b.add(.Get, "/titles", 11)?
+        b.add(.Get, "/generate", 12)?
+        b.add(.Get, "/static/fonts/{name}", 13)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let lang: str = language_of(req, language)
+        localized(answer(mut req, state, root, key, lang), lang)
+    }
+}
+
+/// An invitation written in Italian opens the app in Italian, unless this browser has already chosen.
+fn first_language(req: http.Request, q: [(str, str)]) -> str {
+    let now: str = http.Cookie.get(req.header("cookie") ?? "", "language") ?? ""
+    if yarnbard.model.field(q, "l") != "it" || yarnbard.model.one_of(["it", "en"], now) { return "" }
+    // The page changes this cookie from JavaScript, so it cannot be HttpOnly.
+    "Set-Cookie: language=it; Path=/; Max-Age=31536000; SameSite=Lax\r\n"
+}
+
+/// Finds the page or the command for a request. The texts it returns are still marked.
+fn answer(
+    mut req: http.Request,
+    state: std.sync.Shared<std.sync.Mutex<ServerState>>,
+    root: str,
+    key: str,
+    lang: str
+) -> http.Response
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio }
+{
+    if http.unmatched_response(req) is .Some(r) { return r }
+    let route: u32 = if req.route_id() >= 100 { 0 } else { req.route_id() }
+    let q: Vec<(str, str)> = form(text_of(req.query()))
+    if route == 6 || route == 13 {
+        let name: str = req.param(0) ?? ""
+        if name.contains("/") || name.contains("\\") || name.contains("..") || mime_type(name).is_empty() {
+            return error(404, "⸢Not found.⸣")
+        }
+        let b: Vec<u8> = std.sys.Fs.read(if route == 13 {
+            "static/fonts/$name"
+        } else if name == "it.js" {
+            "locales/it/browser.js"
+        } else {
+            "static/$name"
+        }) catch {
+            _ => return error(404, "⸢Not found.⸣")
+        }
+        return with_headers(http.Response.bytes(200, b).with_header("Content-Type", mime_type(name)))
+    }
+    if route == 3 {
+        let t: str = yarnbard.model.field(q, "t")
+        if identify(state, key, t, "").0.role.is_empty() { return outside(lang) }
+        // Opening an invitation in the Game Master's own browser, just to try it, would lose them their access.
+        if t != key
+            && (http.Cookie.get(req.header("cookie") ?? "", "yarnbard") ?? "") == key
+            && yarnbard.model.field(q, "yes") != "1" {
+            return page_shell(
+                APP_NAME,
+                html"<main class='center'><h1>⸢This browser is the Game Master's⸣</h1><p>⸢If you open the invitation here you become that player, and to go back to being the Game Master you will have to open your link from the terminal again. To try the invitation, it is easier to use a private window.⸣</p><p
+                    class='row'><a class='button strong' href='/'>⸢Stay Game Master⸣</a><a class='button'
+
+                    href='/enter?t=$t&yes=1${if lang == "it" { "&l=it" } else { "" }}'>⸢Enter as a player⸣</a></p></main>",
+                "",
+                "outside",
+                "",
+                "",
+                lang
+            )
+        }
+        let cookie: str = http.Cookie.format(
+            "yarnbard",
+            t,
+            http.CookieOptions { secure: false, max_age: .Some(31536000) }
+        ) ?? ""
+        let r = with_headers(http.Response.text(303, "").with_header(
+            "Location",
+            if t == key { "/worlds" } else { "/" }
+        ).with_header("Set-Cookie", cookie))
+        // `with_header` keeps one header for each name, and here two cookies are needed.
+        r.headers.push(first_language(req, q))
+        return r
+    }
+    let (who, name) = who_is(state, key, req)
+    if who.role.is_empty() { return if route == 0 { outside(lang) } else { error(401, "⸢You need an invitation.⸣") } }
+    let page: str = world_of_page(req)
+    if !page.is_empty() && page != name {
+        return error(if route == 1 { 401 } else { 409 }, "⸢The world of this page is no longer open. Reload the page.⸣")
+    }
+    // Other websites cannot add this header, which blocks commands sent from outside.
+    let writes: bool = route == 2 || route == 4 || route == 7 || route == 8
+    if writes && (req.header("x-yarnbard") ?? "") != "1" { return error(403, "⸢Invalid request.⸣") }
+    if writes && who.role == "screen" { return error(403, "⸢This screen is read-only.⸣") }
+    let host: str = req.header("host") ?? "localhost"
+    let vault: str = vault_path(root, name)
+
+    match route {
+        0 | 1 | 9 => {
+            let path_in_vault: str = if route == 9 {
+                "/search"
+            } else if route == 1 {
+                yarnbard.model.field(q, "p")
+            } else {
+                text_of(req.path())
+            }
+            if route == 1 && !yarnbard.model.one_of(ROUTES, path_in_vault) { return error(404, "⸢Not found.⸣") }
+            // Without an open world the only page is the one that creates it.
+            // When the app starts the Game Master chooses which world to open, and until then the home page is the list
+            // of worlds.
+            let at_startup: bool = who.gm() && !std.sync.Shared.with_mutex(state, { mut s => s.chosen })
+            if at_startup && route == 0 && path_in_vault == "/" {
+                return with_headers(http.Response.text(303, "").with_header("Location", "/worlds"))
+            }
+            let last: str = if (http.Cookie.get(req.header("cookie") ?? "", "world") ?? "") == yarnbard.notes.url_encode(name) {
+                name.clone()
+            } else {
+                ""
+            }
+            if at_startup && is_general_path(path_in_vault) { name = "" }
+            if name.is_empty() && !is_general_path(path_in_vault) {
+                return if route == 0 {
+                    with_headers(http.Response.text(303, "").with_header("Location", "/worlds"))
+                } else {
+                    error(404, "⸢No world is open.⸣")
+                }
+            }
+            if route == 0 && !name.is_empty() && take_lock(state) { reload(state, root, name); release_lock(state) }
+            let p = compose(state, root, name, who, path_in_vault, q, host, lang)
+            p.last = last
+            if route == 9 {
+                return with_headers(http.Response.html(
+                    200,
+                    if who.role == "screen" {
+                        html""
+                    } else {
+                        yarnbard.views.search_results(p, yarnbard.model.field(q, "q"))
+                    }
+                ))
+            }
+            let h = view(p)
+            let i: str = yarnbard.notes.fingerprint(h.as_str())
+            if route == 0 {
+                return page_shell(
+                    if name.is_empty() { APP_NAME } else { p.m.s.name.clone() },
+                    h,
+                    i,
+                    who.role,
+                    theme(req),
+                    yarnbard.notes.url_encode(name),
+                    lang
+                )
+            }
+            if i == yarnbard.model.field(q, "h") { return with_headers(http.Response.no_content()) }
+            with_headers(http.Response.html(200, h).with_header("X-Fingerprint", i))
+        },
+        2 | 4 | 7 | 8 => {
+            if !take_lock(state) { return error(503, "⸢The server is busy. Try again.⸣") }
+            let r = handle_write(route, state, root, name, vault, who, q, req.body_bytes(), lang)
+            release_lock(state)
+            r
+        },
+        5 => {
+            let tidy: str = yarnbard.model.field(
+                http.Form.parse("n=${(req.param(0) ?? "").replace("+", "%2B").replace("&", "%26")}"),
+                "n"
+            )
+            let type_key: str = mime_type(tidy)
+            if tidy.contains("/")
+                || tidy.contains("\\")
+                || tidy.starts_with(".")
+                || !type_key.starts_with("image/")
+                || type_key == "image/svg+xml" {
+                return error(404, "⸢Not found.⸣")
+            }
+            if !who.gm() && !sees_image(state, root, name, who, tidy) { return error(404, "⸢Not found.⸣") }
+            let b: Vec<u8> = std.sys.Fs.read(std.path.join(vault, "Images/$tidy")) catch {
+                _ => return error(404, "⸢Not found.⸣")
+            }
+            with_headers(http.Response.bytes(200, b).with_header("Content-Type", type_key)).with_header("Cache-Control", "private, max-age=3600")
+        },
+        12 => {
+            // Tries a combination without changing anything. The results stay with the Game Master until they choose to
+            // show one.
+            if !who.gm() { return error(403, "⸢Only the Game Master can use the generator.⸣") }
+            let .Some(now) = current_world(state, name) else { return error(404, "⸢No world is open.⸣") }
+            let vault: str = vault_path(root, name)
+            let c = yarnbard.play.Change {
+                m: yarnbard.model.world(now.s, yarnbard.notes.all_entities(vault, now.s)),
+                g: now.g.clone(),
+                vault: vault,
+                seed: seed(),
+                words: yarnbard.language.words_of(lang)
+            }
+            let what: str = yarnbard.model.field(q, "f")
+            let r: Vec<str> = if what.len() > 4000 {
+                []
+            } else {
+                yarnbard.generator.many(mut c, what, yarnbard.model.parse_number(q, "n", 5, 1, 30))
+            }
+            with_headers(http.Response.text(200, std.text.join(r, "\n")))
+        },
+        11 => {
+            // The names used to complete links while writing.
+            let r: Vec<str> = []
+            if who.role != "screen" && !name.is_empty() {
+                let p = compose(state, root, name, who, "/", q, host, lang)
+                for e in p.notes {
+                    let i: i64 = p.m.s.type_key(e.type_key)
+                    r.push("${e.name}\t${if i < 0 { "⸢Note⸣" } else { p.m.s.types[i.to_u64()].name.clone() }}\t${e.type_key}")
+                }
+            }
+            with_headers(http.Response.text(200, std.text.join(r, "\n")))
+        },
+        _ => {
+            if !who.gm() { return error(403, "⸢Only the Game Master can download the templates.⸣") }
+            match current_world(state, name) {
+                .Some(m) => with_headers(http.Response.text(
+                    200,
+                    std.json.encode_pretty<yarnbard.model.GameSystem>(m.s)
+                ).with_header("Content-Type", "application/json").with_header("Content-Disposition", "attachment; filename=system.json")),
+                .None => error(404, "⸢No world is open.⸣"),
+            }
+        },
+    }
+}
+
+/// The requests that change something. They go through one at a time.
+fn handle_write(
+    route: u32,
+    state: std.sync.Shared<std.sync.Mutex<ServerState>>,
+    root: str,
+    name: str,
+    vault: str,
+    who: yarnbard.model.Viewer,
+    q: [(str, str)],
+    body: [u8],
+    lang: str
+) -> http.Response
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio }
+{
+    if !name.is_empty() {
+        // Writing would create the folder again, without the rules and out of the list of worlds.
+        let on_worlds: bool = route == 2 && yarnbard.model.field(form(text_of(body)), "command").starts_with("world.")
+        if !on_worlds && !(std.sys.Fs.exists(std.path.join(vault, "system.json")) ?? true) {
+            return error(
+                409,
+                "⸢The folder of this world is no longer where it was, so nothing was saved. If you renamed it, choose the world again from the My worlds page.⸣"
+            )
+        }
+        reload(state, root, name)
+    }
+    if route == 4 {
+        if !who.gm() { return error(403, "⸢Only the Game Master can undo.⸣") }
+        let limit: i64 = yarnbard.model.parse_number(q, "n", 1, 1, 12)
+        let what: str = ""
+        for k in 0..limit {
+            what = undo(
+                state,
+                root,
+                name,
+                if k == 0 { yarnbard.model.parse_number(q, "v", -1, -1, std.i64.MAX) } else { -2 },
+                yarnbard.model.field(q, "redo") == "1",
+                yarnbard.model.field(q, "skip") == "1"
+            ) catch {
+                yarnbard.model.Rejected { reason } => return if reason.starts_with(SKIP_PREFIX) {
+                    error(409, reason.replace(SKIP_PREFIX, "").trim()).with_header("X-Skip", "1")
+                } else {
+                    error(409, reason)
+                }
+            }
+        }
+        return with_headers(http.Response.text(200, what))
+    }
+    if route == 2 {
+        let f: Vec<(str, str)> = form(text_of(body))
+        let what: str = yarnbard.model.field(f, "command")
+        if what == "world.delete" {
+            if !who.gm() { return error(400, "⸢Only the Game Master can do this.⸣") }
+            let which: str = yarnbard.model.field(f, "world")
+            if !yarnbard.model.one_of(world_folders(root), which) {
+                return error(400, "⸢This world no longer exists.⸣")
+            }
+            if yarnbard.model.field(f, "word").trim().lower() != yarnbard.language.render(
+                "⸢delete⸣",
+                yarnbard.language.words_of(lang),
+                false
+            ) {
+                return error(400, "⸢To delete the world you have to write the word \"{}\".⸱⸢delete⸣⸣")
+            }
+            // The folder is a vault that may hold months of notes, so it is moved aside and a mistake can still be
+            // repaired by hand.
+            let trash: str = std.path.join(root, ".trash")
+            try {
+                std.sys.Fs.make_dir_all(trash)?
+                std.sys.Fs.rename(
+                    vault_path(root, which),
+                    std.path.join(trash, "${std.time.wall_ns() / 1000000} $which")
+                )?
+            } catch { _ => return error(400, "⸢The world cannot be deleted. Check the folder of the worlds.⸣") }
+            std.sync.Shared.with_mutex(state, { mut s =>
+                for i in 0..s.worlds.len() {
+                    if s.worlds[i].name == which {
+                        let _ = s.worlds.remove(i) ?? OpenWorld {
+                            name: "",
+                            s: yarnbard.model.GameSystem {},
+                            g: yarnbard.model.Session {}
+                        }
+                        break
+                    }
+                }
+            })
+            return with_headers(http.Response.text(200, "/worlds"))
+        }
+        if what == "world.new" || what == "world.open" {
+            if !who.gm() { return error(400, "⸢Only the Game Master can do this.⸣") }
+            let which: str = yarnbard.model.field(f, "world")
+            if what == "world.new" {
+                which = new_world(root, f, lang) catch {
+                    yarnbard.model.Rejected { reason } => return error(400, reason)
+                }
+            }
+            if !yarnbard.model.one_of(world_folders(root), which) {
+                return error(400, "⸢This world no longer exists.⸣")
+            }
+            if current_world(state, which) is .None {
+                let m = open_from_disk(root, which) catch {
+                    yarnbard.model.Rejected { reason } => return error(400, reason)
+                }
+                std.sync.Shared.with_mutex(state, { mut s => s.worlds.push(copy_world(m)) })
+            }
+            std.sync.Shared.with_mutex(state, { mut s => s.chosen = true })
+            let cookie: str = http.Cookie.format(
+                "world",
+                yarnbard.notes.url_encode(which),
+                http.CookieOptions { secure: false, max_age: .Some(31536000) }
+            ) ?? ""
+            return with_headers(http.Response.text(200, "/").with_header("Set-Cookie", cookie))
+        }
+        let where_to: str = execute(state, root, name, who, f, lang) catch {
+            yarnbard.model.Rejected { reason } => return if reason.starts_with(yarnbard.commands.CONFLICT) {
+                error(
+                    409,
+                    reason[yarnbard.commands.CONFLICT.len()..reason.len()].clone()
+                ).with_header("X-Conflict", "1")
+            } else {
+                error(400, reason)
+            }
+        }
+        return with_headers(http.Response.text(200, where_to))
+    }
+    let .Some(now) = current_world(state, name) else { return error(404, "⸢No world is open.⸣") }
+    let f: Vec<(str, str)> = if route == 8 { form(text_of(body)) } else { [] }
+    let which: str = if route == 8 { yarnbard.model.field(f, "f") } else { yarnbard.model.field(q, "id") }
+    let per: str = yarnbard.model.field(q, "per")
+    let on_sheet: bool = route == 8 || per == "sheet"
+    let text: str = if on_sheet { yarnbard.notes.read_note(vault, which) ?? "" } else { "" }
+    if on_sheet && !yarnbard.notes.can_write(yarnbard.notes.compose(which, text, now.s), who) {
+        return error(403, "⸢You can only edit your own sheets.⸣")
+    }
+    if on_sheet && yarnbard.notes.read_note(vault, which) is .None {
+        return error(404, "⸢The sheet no longer exists.⸣")
+    }
+    if route == 7 {
+        let ext: str = image_format(body)
+        if ext.is_empty() { return error(400, "⸢A PNG, JPG or WebP picture is needed.⸣") }
+        let img: str = "image-${std.time.wall_ns() / 1000000}.$ext"
+        std.sys.Fs.make_dir_all(std.path.join(vault, "Images")) catch {
+            _ => return error(500, "⸢The picture cannot be saved.⸣")
+        }
+        std.sys.Fs.write_atomic(std.path.join(vault, "Images/$img"), body) catch {
+            _ => return error(500, "⸢The picture cannot be saved.⸣")
+        }
+        if per == "sheet" {
+            record(
+                state,
+                root,
+                now,
+                vault,
+                yarnbard.notes.clean(which) ?? "x",
+                text,
+                yarnbard.notes.with_property(text, "image", img),
+                "⸢Changed the picture of⸣ ${yarnbard.notes.compose(which, text, now.s).name}"
+            ) catch {
+                yarnbard.model.Rejected { reason } => return error(500, reason)
+            }
+        }
+        return with_headers(http.Response.text(200, img))
+    }
+    // The text of a sheet. Only the body is compared, so somebody changing a field does not disturb whoever is writing.
+    let new_value: str = yarnbard.model.field(f, "text").replace("\r\n", "\n")
+    let (_front, on_disk) = yarnbard.notes.split_front_matter(text)
+    // A player writes only the part they can see. Secrets and comments stay in place, at the end.
+    let (seen, hidden_part) = if who.gm() { (on_disk.clone(), "") } else { yarnbard.notes.split_hidden(on_disk) }
+    if !who.gm() {
+        new_value = new_value.trim()
+        if yarnbard.notes.count_secrets(new_value) > 0 || new_value.contains("%%") {
+            return error(403, "⸢Only the Game Master can write secrets and hidden comments.⸣")
+        }
+    }
+    if seen != new_value && yarnbard.notes.fingerprint(seen) != yarnbard.model.field(f, "base") {
+        return with_headers(http.Response.text(409, seen.clone()).with_header(
+            "X-Fingerprint",
+            yarnbard.notes.fingerprint(seen)
+        ))
+    }
+    if seen != new_value {
+        record(
+            state,
+            root,
+            now,
+            vault,
+            yarnbard.notes.clean(which) ?? "x",
+            text,
+            yarnbard.notes.with_body(text, yarnbard.notes.rejoin(new_value, hidden_part)),
+            "⸢Changed the text of⸣ ${yarnbard.notes.compose(which, text, now.s).name}"
+        ) catch {
+            yarnbard.model.Rejected { reason } => return error(500, reason)
+        }
+    }
+    with_headers(http.Response.text(200, yarnbard.notes.fingerprint(new_value)))
+}
+
+/// Writes a single sheet and records it as an undo step. All the saves of one writing session count as one.
+fn record(
+    state: std.sync.Shared<std.sync.Mutex<ServerState>>,
+    root: str,
+    now: OpenWorld,
+    vault: str,
+    path_in_vault: str,
+    before: str,
+    after: str,
+    what: str
+) needs {
+    std.sys.Clock,
+    std.sys.Fs,
+    std.sys.Random,
+    std.sys.Stdio
+} fails {
+    yarnbard.model.Rejected
+} {
+    std.sys.Fs.write_atomic(std.path.join(vault, path_in_vault), after) catch {
+        _ => fail yarnbard.model.Rejected { reason: "⸢The sheet cannot be saved.⸣" }
+    }
+    let file = File { path_in_vault: path_in_vault.clone(), before: before.clone(), after: after.clone() }
+    put(state, root, now, now.s, now.g, [file.clone()], what, true) catch {
+        yarnbard.model.Rejected { reason } => { restore(vault, [file]); fail yarnbard.model.Rejected { reason } }
+    }
+}
+
+fn say(text: str) needs {
+    std.sys.Stdio,
+    std.sys.Fs,
+    std.sys.Host
+} {
+    std.sys.Stdio.write_out("${yarnbard.language.render(text, yarnbard.language.words_of(default_language()), false)}\n") catch {
+        _ => ()
+    }
+}
+
+/// `yarnbard <worlds folder> [network addresses...]`
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args: Vec<str> = std.os.args()
+        let root: str = if args.len() > 0 { args[0].clone() } else { "Worlds" }
+        let port: u16 = yarnbard.model.clamp(
+            std.num.parse_i64(std.os.env("YARNBARD_PORT") ?? "") ?? 8100,
+            1024,
+            65535
+        ).to_u16()
+        try {
+            std.sys.Fs.make_dir_all(std.path.join(root, ".yarnbard"))?
+            let where_to: str = std.path.join(root, ".yarnbard/key")
+            let key: str = std.sys.Fs.read_text(where_to) ?? ""
+            if key.len() < 20 { key = yarnbard.commands.invite_token(); std.sys.Fs.write_atomic(where_to, key)? }
+            let worlds: Vec<OpenWorld> = []
+            for n in world_folders(root) {
+                let m = open_from_disk(root, n) catch {
+                    yarnbard.model.Rejected { reason } => {
+                        say("⸢The world \"{}\" does not open.⸱${n}⸣ $reason")
+                        continue
+                    }
+                }
+                worlds.push(m)
+            }
+            say("")
+            say("⸢The worlds found in the folder {} are {}.⸱${root}⸱${worlds.len()}⸣")
+            say("")
+            say("⸢To enter as the Game Master, open one of these links, which you must not give to the players. You will be able to choose a world or create a new one.⸣")
+            say("  http://localhost:$port/enter?t=$key")
+            for i in 1..args.len() { say("  http://${args[i]}:$port/enter?t=$key") }
+            say("")
+            say("⸢The invitations for the players are on the \"Players and world\" page. To close, press Ctrl+C.⸣")
+            provide { App(root, key, worlds, default_language()) } {
+                http.serve_with(
+                    port,
+                    http.ServeOptions { addr: http.ANY_ADDR, config: http.Config { max_body: 12582912 } },
+                    { _ => .Continue }
+                )?
+                0u8
+            }
+        } catch {
+            _ => {
+                say("⸢The app did not start. Check the folder of the worlds and that port {} is free.⸱${port}⸣")
+                1u8
+            }
+        }
+    }
+}

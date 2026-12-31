@@ -1,0 +1,197 @@
+/// Reusable pieces of a page. `html"..."` escapes every inserted text.
+namespace yarnbard.views
+
+/// A button that sends a command. `payload` has the form "command=...&id=3".
+pub fn action(payload: str, text: str, css_class: str = "", title: str = "") -> html.Html {
+    html"<button type='button' class='$css_class' title='$title' data-command='$payload'>$text</button>"
+}
+
+/// Like `action`, but asks for confirmation first.
+pub fn confirmed_action(payload: str, text: str, question: str, css_class: str = "") -> html.Html {
+    html"<button type='button' class='$css_class' data-command='$payload' data-ask='$question'>$text</button>"
+}
+
+/// A field that saves itself when it loses focus. `payload` stops right before "&value=".
+pub fn field(payload: str, label: str, value: str, css_class: str = "") -> html.Html {
+    html"<label class='field $css_class'><span>$label</span><input id='c:$payload' data-field='$payload' value='$value'
+        autocomplete='off'></label>"
+}
+
+/// A number with its label.
+pub fn number_field(payload: str, label: str, value: i64, css_class: str = "") -> html.Html {
+    html"<label class='field n $css_class'><span>$label</span><input id='c:$payload' type='number' data-field='$payload'
+                value='$value'></label>"
+}
+
+/// A text area with its label.
+pub fn text_area(payload: str, label: str, value: str, lines: i64 = 3) -> html.Html {
+    html"<label class='field wide'><span>$label</span><textarea id='c:$payload' rows='$lines'
+                data-field='$payload'>$value</textarea></label>"
+}
+
+/// Makes a text safe inside attributes as well.
+pub fn escaped(s: str) -> str {
+    s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("'", "&#39;").replace("\"", "&quot;")
+}
+
+/// The `html` package drops dynamic content inside `<select>` and `<svg>`,
+/// so the menu is assembled by hand and every text goes through `escaped`.
+fn menu(attrs: str, entries: [(str, str)], choice: str) -> html.Html {
+    let s: str = "<select $attrs>"
+    for o in entries {
+        s.push("<option value='${escaped(o.0)}'${if o.0 == choice { " selected" } else { "" }}>${escaped(o.1)}</option>")
+    }
+    s.push("</select>")
+    html.Html.raw_trusted(s)
+}
+
+/// A few short choices are shown side by side. Otherwise they go in a menu.
+fn are_short(entries: [(str, str)]) -> bool {
+    if entries.len() > 5 { return false }
+    let n: u64 = 0
+    for v in entries { n += v.1.len() }
+    n <= 36
+}
+
+/// A few short choices as radio buttons side by side.
+fn radio_row(name: str, extra: str, label: str, entries: [(str, str)], value: str) -> html.Html {
+    let s: str = "<fieldset class='field choices-view'><legend>${escaped(label)}</legend><div>"
+    let matches: bool = false
+    for o in entries { if o.0 == value { matches = true } }
+    for i in 0..entries.len() {
+        let here: bool = if matches { entries[i].0 == value } else { i == 0 }
+        s.push("<label><input type='radio' name='${escaped(name)}' value='${escaped(entries[i].0)}'$extra${if here { " checked" } else { "" }}><span>${escaped(entries[i].1)}</span></label>")
+    }
+    s.push("</div></fieldset>")
+    html.Html.raw_trusted(s)
+}
+
+/// Our own dropdown. The real `<select>` stays in the page for keyboards and screen readers.
+pub fn choice(payload: str, label: str, value: str, options: [(str, str)]) -> html.Html {
+    let d: str = escaped(payload)
+    if are_short(options) { return radio_row("c:$payload", " data-field='$d'", label, options, value) }
+    let m = menu("id='c:$d' data-field='$d'", options, value)
+    html"<label class='field with-menu'><span>$label</span>$m</label>"
+}
+
+/// A choice inside a form.
+pub fn dropdown(name: str, label: str, entries: [(str, str)], choice: str = "") -> html.Html {
+    if are_short(entries) { return radio_row(name, "", label, entries, choice) }
+    let m = menu("name='${escaped(name)}'", entries, choice)
+    html"<label class='field with-menu'><span>$label</span>$m</label>"
+}
+
+/// Choices with a line of explanation, one per box: value, title, note. With `none_selected` none is preselected, but
+/// one is
+/// required.
+pub fn card_list(name: str, entries: [(str, str, str)], none_selected: bool = false) -> html.Html {
+    let r: Vec<html.Html> = []
+    for i in 0..entries.len() {
+        let v = entries[i].clone()
+        let inner = html"<span><b>${v.1}</b>${v.2}</span>"
+        r.push(if none_selected {
+            html"<label><input type='radio' name='$name' value='${v.0}' required>$inner</label>"
+        } else if i == 0 {
+            html"<label><input type='radio' name='$name' value='${v.0}' checked>$inner</label>"
+        } else {
+            html"<label><input type='radio' name='$name' value='${v.0}'>$inner</label>"
+        })
+    }
+    html"<div class='cards-choice'>$r</div>"
+}
+
+/// A field that accepts several names. `entries` are the suggestions, each with a name and a note. Other text is
+/// accepted too.
+pub fn names_field(
+    id: str,
+    name: str,
+    label: str,
+    prompt: str,
+    entries: [(str, str)]
+) -> html.Html {
+    let r: Vec<html.Html> = []
+    for v in entries { r.push(html"<li data-v='${v.0}'>${v.1}</li>") }
+    html"<div class='field wide names'><label for='i-$id'>$label</label><div class='tokens' id='g-$id' data-still='1'
+                data-name='$name'><input type='text' id='i-$id' autocomplete='off'
+        placeholder='$prompt'></div><ul class='source' id='f-$id' hidden>$r</ul></div>"
+}
+
+/// A pen drawing from `static/drawings.svg`.
+pub fn icon_svg(name: str, css_class: str = "") -> html.Html {
+    html.Html.raw_trusted("<svg class='drawing ${escaped(css_class)}' aria-hidden='true'><use href='/static/drawings.svg#${escaped(name)}'></use></svg>")
+}
+
+/// A switch that is saved as soon as it is touched.
+pub fn checkbox(payload: str, label: str, active: bool) -> html.Html {
+    if active {
+        html"<label class='tick'><input id='c:$payload' type='checkbox' data-field='$payload' checked> $label</label>"
+    } else {
+        html"<label class='tick'><input id='c:$payload' type='checkbox' data-field='$payload'> $label</label>"
+    }
+}
+
+/// The bar of a resource, such as hit points.
+pub fn bar(now: i64, maximum: i64, color: str = "") -> html.Html {
+    let m: i64 = if maximum > 0 { maximum } else { 1 }
+    let k: i64 = yarnbard.model.clamp(yarnbard.model.clamp(now, 0, m) * 100 / m, 0, 100)
+    html"<span class='bar $color'><i class='p$k'></i><b>$now/$maximum</b></span>"
+}
+
+/// A progress clock drawn in slices with SVG.
+pub fn clock_card(o: yarnbard.model.ProgressClock) -> html.Html {
+    let s: str = "<svg class='clock' viewBox='0 0 40 40' role='img' aria-label='⸢{} of {}⸱${o.filled}⸱${o.sections}⸣'>"
+    let n: i64 = yarnbard.model.clamp(o.sections, 1, 12)
+    for i in 0..n {
+        let is_full: str = if i < o.filled { "full" } else { "" }
+        s.push("<circle class='$is_full' cx='20' cy='20' r='15.9' pathLength='100' stroke-dasharray='${tenths(1000 / n - 14)} ${tenths(1014 - 1000 / n)}' stroke-dashoffset='${tenths(250 - i * 1000 / n)}'></circle>")
+    }
+    s.push("<text x='20' y='24' text-anchor='middle'>${o.filled}/${o.sections}</text></svg>")
+    html.Html.raw_trusted(s)
+}
+
+fn tenths(n: i64) -> str {
+    let a: i64 = if n < 0 { -n } else { n }
+    "${if n < 0 { "-" } else { "" }}${a / 10}.${a % 10}"
+}
+
+/// Markdown for reading. The `md` package always neutralizes HTML written in notes.
+pub fn markdown(text: str) -> html.Html { html.Html.raw_trusted(md.to_html_with(text, md.Options.gfm())) }
+
+/// The markup when the condition holds, otherwise nothing. Both arguments are always evaluated, so never index a list
+/// in the second one without a guard.
+pub fn only_if(c: bool, h: html.Html) -> html.Html { if c { h.clone() } else { html"" } }
+
+/// A titled box.
+pub fn panel(title: str, inner: html.Html, color: str = "", icon: str = "") -> html.Html {
+    html"<section class='frame $color'><h2>${only_if(!icon.is_empty(), icon_svg(icon))}<span>$title</span></h2>$inner</section>"
+}
+
+/// A closed card to open when needed. `subtitle` says in one sentence what it contains.
+pub fn folded_card(
+    id: str,
+    title: str,
+    inner: html.Html,
+    color: str = "",
+    icon: str = "",
+    subtitle: str = ""
+) -> html.Html {
+    html"<details class='frame $color' id='$id'><summary>${only_if(!icon.is_empty(), icon_svg(icon))}<span>$title${only_if(!subtitle.is_empty(), html"<small>$subtitle</small>")}</span></summary>$inner</details>"
+}
+
+pub fn page_head(icon: str, title: str, subtitle: html.Html) -> html.Html {
+    html"<header class='title'>${icon_svg(icon, "large")}<div><h1>$title</h1>$subtitle</div></header>"
+}
+
+/// A switch that sends the same command whether it is on or off.
+pub fn toggle(payload: str, text: str, turned_on: bool) -> html.Html {
+    html"<button type='button' class='switch${if turned_on { " active" } else { "" }}'
+        aria-pressed='${if turned_on { "true" } else { "false" }}' data-command='$payload'>$text</button>"
+}
+
+/// The image of a sheet, or the icon of its type.
+pub fn portrait(e: yarnbard.model.Entity, icon: str, color: str) -> html.Html {
+    if !e.image.is_empty() {
+        return html"<img class='portrait' src='/file/${yarnbard.notes.url_encode(e.image)}' alt=''>"
+    }
+    html"<span class='portrait drawn $color'>${icon_svg(icon)}</span>"
+}

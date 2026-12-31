@@ -1,0 +1,116 @@
+/// Translation of the interface.
+/// Texts are written in English in the code, between marks: `⸢loses {} {}⸱$n⸱$name⸣`. The marks never leave the server,
+/// because `web.blood` passes every answer through `render`, which looks each text up in `locales/it/texts.json`.
+namespace yarnbard.language
+
+const OPEN: str = "⸢"
+const CLOSE: str = "⸣"
+const NEXT: str = "⸱"
+
+/// The marks are three bytes long and all begin with these two.
+fn mark_at(s: str, i: u64) -> u8 {
+    if i + 2 < s.len() && s.byte(i) == 226 && s.byte(i + 1) == 184 { s.byte(i + 2) } else { 0 }
+}
+
+/// Text from a form or a file, without our marks. A person has no reason to type them, and they must not look like
+/// ours.
+pub fn without_marks(s: str) -> str {
+    if s.contains(OPEN) || s.contains(CLOSE) || s.contains(NEXT) {
+        s.replace(OPEN, "[").replace(CLOSE, "]").replace(NEXT, "|")
+    } else {
+        s.clone()
+    }
+}
+
+fn plain(s: str) -> str {
+    if s.contains("&") {
+        s.replace("&#39;", "'").replace("&#x27;", "'").replace("&#34;", "\"").replace("&#10;", "\n").replace(
+            "&quot;",
+            "\""
+        ).replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+    } else {
+        s.clone()
+    }
+}
+fn escaped(s: str) -> str {
+    s.replace("&", "&amp;").replace("'", "&#39;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;")
+}
+
+/// Looks up one text. A text that starts in lower case in the middle of a sentence is also found by its capitalized
+/// form.
+pub fn lookup(words: Map<str, str>, key: str) -> str {
+    let found: str = words.get(key) ?? ""
+    if !found.is_empty() { return found }
+    if !key.is_empty() && key.byte(0) >= 'a' && key.byte(0) <= 'z' {
+        let t: str = words.get("${std.text.ascii_upper_str(key[0..1].clone())}${key[1..key.len()]}") ?? ""
+        if !t.is_empty() && t.byte(0) < 128 { return "${std.text.ascii_lower_str(t[0..1].clone())}${t[1..t.len()]}" }
+    }
+    // The only marked text that starts with a digit is a number with decimals.
+    if !key.is_empty() && key.len() < 24 && ((key.byte(0) >= '0' && key.byte(0) <= '9') || key.byte(0) == '-') {
+        return key.replace(".", ",")
+    }
+    key.clone()
+}
+
+/// Puts the arguments in place of `{}`, or of `{1}` and `{2}` when a translation needs another order.
+fn fill(text: str, args: [str]) -> str {
+    let out: str = ""
+    let k: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let j: u64 = text.find_from("{", i) ?? text.len()
+        out.push(text[i..j])
+        if j + 1 >= text.len() { if j < text.len() { out.push("{") }; break }
+        if text.byte(j + 1) == '}' { if k < args.len() { out.push(args[k]) }; k += 1; i = j + 2; continue }
+        let n: u8 = text.byte(j + 1)
+        if j + 2 < text.len() && text.byte(j + 2) == '}' && n >= '1' && n <= '9' && (n - '1').to_u64() < args.len() {
+            out.push(args[(n - '1').to_u64()])
+            i = j + 3
+            continue
+        }
+        out.push("{"); i = j + 1
+    }
+    out
+}
+
+/// Replaces every marked text with its translation, or with the English one when `words` is empty.
+/// In HTML the texts and their arguments are already escaped, so `markup` decides how to look them up and write them
+/// back.
+/// Texts nest two or three levels deep. A file with thousands of levels would exhaust the stack.
+pub fn render(s: str, words: Map<str, str>, markup: bool, level_of: i64 = 0) -> str {
+    if level_of > 30 { return without_marks(s) }
+    let i: u64 = 0
+    let out: str = ""
+    while true {
+        let a: u64 = s.find_from(OPEN, i) ?? s.len()
+        out.push(s[i..a])
+        if a >= s.len() { return out }
+        let parts: Vec<str> = []
+        let level: i64 = 1
+        let from: u64 = a + 3
+        let j: u64 = from
+        while j < s.len() {
+            let m: u8 = mark_at(s, j)
+            if m == 0 { j += 1; continue }
+            if m == 162 { level += 1 }
+            if m == 163 { level -= 1 }
+            if (m == 177 && level == 1) || level == 0 { parts.push(s[from..j].clone()); from = j + 3 }
+            j += 3
+            if level == 0 { break }
+        }
+        if level > 0 || parts.len() == 0 { out.push(s[from..s.len()]); return out }
+        let t: str = parts[0].clone()
+        if words.len() > 0 { t = if markup { escaped(lookup(words, plain(t))) } else { lookup(words, t) } }
+        let args: Vec<str> = []
+        for k in 1..parts.len() { args.push(render(parts[k], words, markup, level_of + 1)) }
+        out.push(fill(t, args))
+        i = j
+    }
+    out
+}
+
+/// The dictionary of a language. English is the language of the code, so it has none.
+pub fn words_of(lang: str) -> Map<str, str> needs { std.sys.Fs } {
+    if lang != "it" { return Map.new() }
+    std.json.decode<Map<str, str>>(std.sys.Fs.read_text("locales/it/texts.json") ?? "{}") catch { _ => Map.new() }
+}

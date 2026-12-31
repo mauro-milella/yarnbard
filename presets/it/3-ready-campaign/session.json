@@ -1,0 +1,110 @@
+{
+  "players": [
+    {
+      "id": 1,
+      "name": "Anna",
+      "sheet": "Personaggi/Brenna Quercianera.md"
+    },
+    {
+      "id": 2,
+      "name": "Bruno",
+      "sheet": "Personaggi/Silvano Lunargento.md"
+    },
+    {
+      "id": 3,
+      "name": "Carla",
+      "sheet": "Personaggi/Ottavia dei Salici.md"
+    }
+  ],
+  "scene": [
+    {
+      "id": 4,
+      "path_in_vault": "Personaggi/Silvano Lunargento.md",
+      "name": "Silvano Lunargento",
+      "is_copy": false,
+      "init_score": 19,
+      "values": []
+    },
+    {
+      "id": 5,
+      "path_in_vault": "Mostri/Razziatore.md",
+      "name": "Razziatore 1",
+      "is_copy": true,
+      "init_score": 16,
+      "values": [
+        {
+          "name": "punti_ferita",
+          "value": "3"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "path_in_vault": "Personaggi/Brenna Quercianera.md",
+      "name": "Brenna Quercianera",
+      "is_copy": false,
+      "init_score": 14,
+      "values": []
+    },
+    {
+      "id": 7,
+      "path_in_vault": "Mostri/Razziatore.md",
+      "name": "Razziatore 2",
+      "is_copy": true,
+      "init_score": 11,
+      "values": []
+    },
+    {
+      "id": 8,
+      "path_in_vault": "Personaggi/Ottavia dei Salici.md",
+      "name": "Ottavia dei Salici",
+      "is_copy": false,
+      "init_score": 9,
+      "values": []
+    },
+    {
+      "id": 9,
+      "path_in_vault": "Mostri/Razziatore.md",
+      "name": "Razziatore 3",
+      "is_copy": true,
+      "init_score": 6,
+      "values": []
+    }
+  ],
+  "roll_log": [
+    {
+      "id": 10,
+      "who": "Scena",
+      "text": "Tre razziatori saltano fuori dai carrelli rovesciati."
+    },
+    {
+      "id": 11,
+      "who": "Brenna Quercianera",
+      "text": "perde 5 Punti ferita"
+    },
+    {
+      "id": 12,
+      "who": "Razziatore 1",
+      "text": "perde 4 Punti ferita"
+    }
+  ],
+  "clocks": [
+    {
+      "id": 13,
+      "name": "I rinforzi di Grukk arrivano",
+      "filled": 1,
+      "sections": 4,
+      "visible": true
+    },
+    {
+      "id": 14,
+      "name": "La porta si apre",
+      "filled": 2,
+      "sections": 8,
+      "visible": false
+    }
+  ],
+  "round": 2,
+  "turn": 0,
+  "last_id": 14
+}

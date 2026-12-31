@@ -1,0 +1,1534 @@
+{
+  "name": "La mia storia",
+  "preset": "Storia in bianco, compatibile 5E",
+  "descr": "Trovi già le schede e le regole principali compatibili con la quinta edizione, cioè caratteristiche, abilità, tiri salvezza, attacchi e incantesimi. I personaggi, i mostri e i luoghi li inventi tu.",
+  "example": "Per colpire un nemico tiri un dado da venti e aggiungi il tuo bonus, cercando di raggiungere la sua classe armatura.",
+  "dice": [
+    "1d4",
+    "1d6",
+    "1d8",
+    "1d10",
+    "1d12",
+    "1d20",
+    "1d100"
+  ],
+  "credits": "This work includes material taken from the System Reference Document 5.1 (\"SRD 5.1\") by Wizards of the Coast LLC and available at https://dnd.wizards.com/resources/systems-reference-document. The SRD 5.1 is licensed under the Creative Commons Attribution 4.0 International License available at https://creativecommons.org/licenses/by/4.0/legalcode.\n\nLe regole sono riassunte e compatibili con la quinta edizione. Le ambientazioni, i personaggi, le creature e gli incantesimi sono scritti per questo programma.",
+  "functions": [
+    {
+      "id": 110,
+      "name": "mod",
+      "params": [
+        "x"
+      ],
+      "formula": "giu((x - 10) / 2)"
+    }
+  ],
+  "outcome_bands": [],
+  "types": [
+    {
+      "key": "character",
+      "name": "Personaggio",
+      "plural": "Personaggi",
+      "icon": "group",
+      "color": "green",
+      "descr": "Le schede degli eroi, da assegnare ai giocatori.",
+      "role": "hero",
+      "initiative": "1d20 + mod(destrezza)",
+      "fields": [
+        {
+          "key": "classe",
+          "name": "Classe",
+          "kind": "choice",
+          "choices": [
+            "Combattente",
+            "Cacciatore",
+            "Vagabondo",
+            "Studioso",
+            "Guaritore",
+            "Cantastorie"
+          ],
+          "highlighted": true,
+          "section": "Identità"
+        },
+        {
+          "key": "livello",
+          "name": "Livello",
+          "kind": "number",
+          "formula": "1",
+          "highlighted": true,
+          "section": "Identità"
+        },
+        {
+          "key": "popolo",
+          "name": "Popolo",
+          "kind": "choice",
+          "choices": [
+            "Gente di collina",
+            "Gente di miniera",
+            "Gente di bosco",
+            "Gente di costa"
+          ],
+          "section": "Identità"
+        },
+        {
+          "key": "passato",
+          "name": "Passato",
+          "kind": "text",
+          "section": "Identità"
+        },
+        {
+          "key": "ispirazione",
+          "name": "Ispirazione",
+          "kind": "tick",
+          "section": "Identità"
+        },
+        {
+          "key": "forza",
+          "name": "Forza",
+          "kind": "number",
+          "formula": "4d6t3",
+          "roll_expr": "1d20 + mod(valore)",
+          "hint": "Tocca il nome per una prova di caratteristica",
+          "section": "Caratteristiche"
+        },
+        {
+          "key": "destrezza",
+          "name": "Destrezza",
+          "kind": "number",
+          "formula": "4d6t3",
+          "roll_expr": "1d20 + mod(valore)",
+          "hint": "Tocca il nome per una prova di caratteristica",
+          "section": "Caratteristiche"
+        },
+        {
+          "key": "costituzione",
+          "name": "Costituzione",
+          "kind": "number",
+          "formula": "4d6t3",
+          "roll_expr": "1d20 + mod(valore)",
+          "hint": "Tocca il nome per una prova di caratteristica",
+          "section": "Caratteristiche"
+        },
+        {
+          "key": "intelligenza",
+          "name": "Intelligenza",
+          "kind": "number",
+          "formula": "4d6t3",
+          "roll_expr": "1d20 + mod(valore)",
+          "hint": "Tocca il nome per una prova di caratteristica",
+          "section": "Caratteristiche"
+        },
+        {
+          "key": "saggezza",
+          "name": "Saggezza",
+          "kind": "number",
+          "formula": "4d6t3",
+          "roll_expr": "1d20 + mod(valore)",
+          "hint": "Tocca il nome per una prova di caratteristica",
+          "section": "Caratteristiche"
+        },
+        {
+          "key": "carisma",
+          "name": "Carisma",
+          "kind": "number",
+          "formula": "4d6t3",
+          "roll_expr": "1d20 + mod(valore)",
+          "hint": "Tocca il nome per una prova di caratteristica",
+          "section": "Caratteristiche"
+        },
+        {
+          "key": "punti_ferita",
+          "name": "Punti ferita",
+          "kind": "resource",
+          "formula": "pf_massimi",
+          "highlighted": true,
+          "section": "In combattimento"
+        },
+        {
+          "key": "pf_massimi",
+          "name": "PF massimi",
+          "kind": "number",
+          "formula": "dado_vita + mod(costituzione) + (livello - 1) * (dado_vita / 2 + 1 + mod(costituzione))",
+          "section": "In combattimento"
+        },
+        {
+          "key": "dado_vita",
+          "name": "Dado vita",
+          "kind": "formula",
+          "formula": "se(classe = 'Studioso', 6, se(classe = 'Combattente' o classe = 'Cacciatore', 10, 8))",
+          "hint": "Dipende dalla classe",
+          "section": "In combattimento"
+        },
+        {
+          "key": "classe_armatura",
+          "name": "Classe armatura",
+          "kind": "number",
+          "formula": "10 + mod(destrezza)",
+          "highlighted": true,
+          "section": "In combattimento"
+        },
+        {
+          "key": "competenza",
+          "name": "Competenza",
+          "kind": "formula",
+          "formula": "1 + su(livello / 4)",
+          "section": "In combattimento"
+        },
+        {
+          "key": "iniziativa",
+          "name": "Iniziativa",
+          "kind": "formula",
+          "formula": "mod(destrezza)",
+          "roll_expr": "1d20 + valore",
+          "section": "In combattimento"
+        },
+        {
+          "key": "velocita_in_metri",
+          "name": "Velocità in metri",
+          "kind": "number",
+          "formula": "9",
+          "section": "In combattimento"
+        },
+        {
+          "key": "salvezza_forza",
+          "name": "TS Forza",
+          "kind": "choice",
+          "choices": [
+            "Competente"
+          ],
+          "roll_expr": "1d20 + mod(forza) + se(valore = 'Competente', competenza, 0) + se(valore = 'Maestria', competenza * 2, 0)",
+          "section": "Tiri salvezza"
+        },
+        {
+          "key": "salvezza_destrezza",
+          "name": "TS Destrezza",
+          "kind": "choice",
+          "choices": [
+            "Competente"
+          ],
+          "roll_expr": "1d20 + mod(destrezza) + se(valore = 'Competente', competenza, 0) + se(valore = 'Maestria', competenza * 2, 0)",
+          "section": "Tiri salvezza"
+        },
+        {
+          "key": "salvezza_costituzione",
+          "name": "TS Costituzione",
+          "kind": "choice",
+          "choices": [
+            "Competente"
+          ],
+          "roll_expr": "1d20 + mod(costituzione) + se(valore = 'Competente', competenza, 0) + se(valore = 'Maestria', competenza * 2, 0)",
+          "section": "Tiri salvezza"
+        },
+        {
+          "key": "salvezza_intelligenza",
+          "name": "TS Intelligenza",
+          "kind": "choice",
+          "choices": [
+            "Competente"
+          ],
+          "roll_expr": "1d20 + mod(intelligenza) + se(valore = 'Competente', competenza, 0) + se(valore = 'Maestria', competenza * 2, 0)",
+          "section": "Tiri salvezza"
+        },
+        {
+          "key": "salvezza_saggezza",
+          "name": "TS Saggezza",
+          "kind": "choice",
+          "choices": [
+            "Competente"
+          ],
+          "roll_expr": "1d20 + mod(saggezza) + se(valore = 'Competente', competenza, 0) + se(valore = 'Maestria', competenza * 2, 0)",
+          "section": "Tiri salvezza"
+        },
+        {
+          "key": "salvezza_carisma",
+          "name": "TS Carisma",
+          "kind": "choice",
+          "choices": [
+            "Competente"
+          ],
+          "roll_expr": "1d20 + mod(carisma) + se(valore = 'Competente', competenza, 0) + se(valore = 'Maestria', competenza * 2, 0)",
+          "section": "Tiri salvezza"
+        },
+        {
+          "key": "acrobazia",
+          "name": "Acrobazia",
+          "kind": "choice",
+          "choices": [
+            "Competente",
+            "Maestria"
+          ],
+          "roll_expr": "1d20 + mod(destrezza) + se(valore = 'Competente', competenza, 0) + se(valore = 'Maestria', competenza * 2, 0)",
+          "hint": "Destrezza",
+          "section": "Abilità"
+        },
+        {
+          "key": "addestrare_animali",
+          "name": "Addestrare animali",
+          "kind": "choice",
+          "choices": [
+            "Competente",
+            "Maestria"
+          ],
+          "roll_expr": "1d20 + mod(saggezza) + se(valore = 'Competente', competenza, 0) + se(valore = 'Maestria', competenza * 2, 0)",
+          "hint": "Saggezza",
+          "section": "Abilità"
+        },
+        {
+          "key": "arcano",
+          "name": "Arcano",
+          "kind": "choice",
+          "choices": [
+            "Competente",
+            "Maestria"
+          ],
+          "roll_expr": "1d20 + mod(intelligenza) + se(valore = 'Competente', competenza, 0) + se(valore = 'Maestria', competenza * 2, 0)",
+          "hint": "Intelligenza",
+          "section": "Abilità"
+        },
+        {
+          "key": "atletica",
+          "name": "Atletica",
+          "kind": "choice",
+          "choices": [
+            "Competente",
+            "Maestria"
+          ],
+          "roll_expr": "1d20 + mod(forza) + se(valore = 'Competente', competenza, 0) + se(valore = 'Maestria', competenza * 2, 0)",
+          "hint": "Forza",
+          "section": "Abilità"
+        },
+        {
+          "key": "furtivita",
+          "name": "Furtività",
+          "kind": "choice",
+          "choices": [
+            "Competente",
+            "Maestria"
+          ],
+          "roll_expr": "1d20 + mod(destrezza) + se(valore = 'Competente', competenza, 0) + se(valore = 'Maestria', competenza * 2, 0)",
+          "hint": "Destrezza",
+          "section": "Abilità"
+        },
+        {
+          "key": "indagare",
+          "name": "Indagare",
+          "kind": "choice",
+          "choices": [
+            "Competente",
+            "Maestria"
+          ],
+          "roll_expr": "1d20 + mod(intelligenza) + se(valore = 'Competente', competenza, 0) + se(valore = 'Maestria', competenza * 2, 0)",
+          "hint": "Intelligenza",
+          "section": "Abilità"
+        },
+        {
+          "key": "inganno",
+          "name": "Inganno",
+          "kind": "choice",
+          "choices": [
+            "Competente",
+            "Maestria"
+          ],
+          "roll_expr": "1d20 + mod(carisma) + se(valore = 'Competente', competenza, 0) + se(valore = 'Maestria', competenza * 2, 0)",
+          "hint": "Carisma",
+          "section": "Abilità"
+        },
+        {
+          "key": "intimidire",
+          "name": "Intimidire",
+          "kind": "choice",
+          "choices": [
+            "Competente",
+            "Maestria"
+          ],
+          "roll_expr": "1d20 + mod(carisma) + se(valore = 'Competente', competenza, 0) + se(valore = 'Maestria', competenza * 2, 0)",
+          "hint": "Carisma",
+          "section": "Abilità"
+        },
+        {
+          "key": "intrattenere",
+          "name": "Intrattenere",
+          "kind": "choice",
+          "choices": [
+            "Competente",
+            "Maestria"
+          ],
+          "roll_expr": "1d20 + mod(carisma) + se(valore = 'Competente', competenza, 0) + se(valore = 'Maestria', competenza * 2, 0)",
+          "hint": "Carisma",
+          "section": "Abilità"
+        },
+        {
+          "key": "intuizione",
+          "name": "Intuizione",
+          "kind": "choice",
+          "choices": [
+            "Competente",
+            "Maestria"
+          ],
+          "roll_expr": "1d20 + mod(saggezza) + se(valore = 'Competente', competenza, 0) + se(valore = 'Maestria', competenza * 2, 0)",
+          "hint": "Saggezza",
+          "section": "Abilità"
+        },
+        {
+          "key": "medicina",
+          "name": "Medicina",
+          "kind": "choice",
+          "choices": [
+            "Competente",
+            "Maestria"
+          ],
+          "roll_expr": "1d20 + mod(saggezza) + se(valore = 'Competente', competenza, 0) + se(valore = 'Maestria', competenza * 2, 0)",
+          "hint": "Saggezza",
+          "section": "Abilità"
+        },
+        {
+          "key": "natura",
+          "name": "Natura",
+          "kind": "choice",
+          "choices": [
+            "Competente",
+            "Maestria"
+          ],
+          "roll_expr": "1d20 + mod(intelligenza) + se(valore = 'Competente', competenza, 0) + se(valore = 'Maestria', competenza * 2, 0)",
+          "hint": "Intelligenza",
+          "section": "Abilità"
+        },
+        {
+          "key": "percezione",
+          "name": "Percezione",
+          "kind": "choice",
+          "choices": [
+            "Competente",
+            "Maestria"
+          ],
+          "roll_expr": "1d20 + mod(saggezza) + se(valore = 'Competente', competenza, 0) + se(valore = 'Maestria', competenza * 2, 0)",
+          "hint": "Saggezza",
+          "section": "Abilità"
+        },
+        {
+          "key": "persuasione",
+          "name": "Persuasione",
+          "kind": "choice",
+          "choices": [
+            "Competente",
+            "Maestria"
+          ],
+          "roll_expr": "1d20 + mod(carisma) + se(valore = 'Competente', competenza, 0) + se(valore = 'Maestria', competenza * 2, 0)",
+          "hint": "Carisma",
+          "section": "Abilità"
+        },
+        {
+          "key": "rapidita_di_mano",
+          "name": "Rapidità di mano",
+          "kind": "choice",
+          "choices": [
+            "Competente",
+            "Maestria"
+          ],
+          "roll_expr": "1d20 + mod(destrezza) + se(valore = 'Competente', competenza, 0) + se(valore = 'Maestria', competenza * 2, 0)",
+          "hint": "Destrezza",
+          "section": "Abilità"
+        },
+        {
+          "key": "religione",
+          "name": "Religione",
+          "kind": "choice",
+          "choices": [
+            "Competente",
+            "Maestria"
+          ],
+          "roll_expr": "1d20 + mod(intelligenza) + se(valore = 'Competente', competenza, 0) + se(valore = 'Maestria', competenza * 2, 0)",
+          "hint": "Intelligenza",
+          "section": "Abilità"
+        },
+        {
+          "key": "sopravvivenza",
+          "name": "Sopravvivenza",
+          "kind": "choice",
+          "choices": [
+            "Competente",
+            "Maestria"
+          ],
+          "roll_expr": "1d20 + mod(saggezza) + se(valore = 'Competente', competenza, 0) + se(valore = 'Maestria', competenza * 2, 0)",
+          "hint": "Saggezza",
+          "section": "Abilità"
+        },
+        {
+          "key": "storia",
+          "name": "Storia",
+          "kind": "choice",
+          "choices": [
+            "Competente",
+            "Maestria"
+          ],
+          "roll_expr": "1d20 + mod(intelligenza) + se(valore = 'Competente', competenza, 0) + se(valore = 'Maestria', competenza * 2, 0)",
+          "hint": "Intelligenza",
+          "section": "Abilità"
+        },
+        {
+          "key": "armi",
+          "name": "Armi",
+          "kind": "bonds",
+          "toward": "weapon",
+          "section": "Equipaggiamento"
+        },
+        {
+          "key": "zaino",
+          "name": "Zaino",
+          "kind": "bonds",
+          "toward": "item",
+          "section": "Equipaggiamento"
+        },
+        {
+          "key": "monete_d_oro",
+          "name": "Monete d'oro",
+          "kind": "number",
+          "formula": "3d6",
+          "section": "Equipaggiamento"
+        },
+        {
+          "key": "caratteristica_da_incantatore",
+          "name": "Caratteristica da incantatore",
+          "kind": "choice",
+          "choices": [
+            "Intelligenza",
+            "Saggezza",
+            "Carisma"
+          ],
+          "section": "Magia"
+        },
+        {
+          "key": "modificatore_magico",
+          "name": "Modificatore magico",
+          "kind": "formula",
+          "formula": "mod(se(caratteristica_da_incantatore = 'Intelligenza', intelligenza, se(caratteristica_da_incantatore = 'Saggezza', saggezza, carisma)))",
+          "section": "Magia"
+        },
+        {
+          "key": "cd_incantesimi",
+          "name": "CD incantesimi",
+          "kind": "formula",
+          "formula": "8 + competenza + modificatore_magico",
+          "section": "Magia"
+        },
+        {
+          "key": "slot_di_primo_al_giorno",
+          "name": "Slot di primo al giorno",
+          "kind": "number",
+          "section": "Magia"
+        },
+        {
+          "key": "slot_di_secondo_al_giorno",
+          "name": "Slot di secondo al giorno",
+          "kind": "number",
+          "section": "Magia"
+        },
+        {
+          "key": "slot_di_terzo_al_giorno",
+          "name": "Slot di terzo al giorno",
+          "kind": "number",
+          "section": "Magia"
+        },
+        {
+          "key": "incantesimi",
+          "name": "Incantesimi",
+          "kind": "bonds",
+          "toward": "spell",
+          "section": "Magia"
+        },
+        {
+          "key": "slot_di_primo_livello",
+          "name": "Slot di primo livello",
+          "kind": "resource",
+          "formula": "slot_di_primo_al_giorno",
+          "section": "Magia"
+        },
+        {
+          "key": "slot_di_secondo_livello",
+          "name": "Slot di secondo livello",
+          "kind": "resource",
+          "formula": "slot_di_secondo_al_giorno",
+          "section": "Magia"
+        },
+        {
+          "key": "slot_di_terzo_livello",
+          "name": "Slot di terzo livello",
+          "kind": "resource",
+          "formula": "slot_di_terzo_al_giorno",
+          "section": "Magia"
+        },
+        {
+          "key": "tratti_e_legami",
+          "name": "Tratti e legami",
+          "kind": "area",
+          "section": "Storia"
+        },
+        {
+          "key": "capacita_speciali",
+          "name": "Capacità speciali",
+          "kind": "area",
+          "section": "Storia"
+        },
+        {
+          "key": "lingue",
+          "name": "Lingue",
+          "kind": "listing",
+          "section": "Storia"
+        },
+        {
+          "key": "segreto",
+          "name": "Segreto",
+          "kind": "area",
+          "secret": true,
+          "section": "Storia"
+        }
+      ],
+      "actions": [
+        {
+          "id": 102,
+          "name": "Attacca",
+          "icon": "sword",
+          "per": "armi",
+          "roll_expr": "1d20 + competenza + mod(se(voce.finezza, max(forza, destrezza), se(voce.a_distanza, destrezza, forza)))",
+          "comparison": ">=",
+          "threshold": "bersaglio.classe_armatura",
+          "critical": 20,
+          "effect": "voce.danno + mod(se(voce.finezza, max(forza, destrezza), se(voce.a_distanza, destrezza, forza)))",
+          "over": "punti_ferita"
+        },
+        {
+          "id": 103,
+          "name": "Lancia con tiro per colpire",
+          "icon": "magic",
+          "per": "incantesimi",
+          "when": "voce.come_colpisce = 'Tiro per colpire'",
+          "roll_expr": "1d20 + competenza + modificatore_magico",
+          "comparison": ">=",
+          "threshold": "bersaglio.classe_armatura",
+          "critical": 20,
+          "effect": "voce.dadi",
+          "over": "punti_ferita",
+          "cost_field": "se(voce.livello = 1, 'slot_di_primo_livello', se(voce.livello = 2, 'slot_di_secondo_livello', se(voce.livello = 3, 'slot_di_terzo_livello', 'slot_di_livello_superiore')))",
+          "cost": "min(voce.livello, 1)"
+        },
+        {
+          "id": 104,
+          "name": "Lancia con tiro salvezza",
+          "icon": "star",
+          "per": "incantesimi",
+          "when": "voce.come_colpisce = 'Tiro salvezza'",
+          "roll_expr": "1d20 + se(voce.salvezza = 'Forza', mod(bersaglio.forza) + se(bersaglio.salvezza_forza = 'Competente', bersaglio.competenza, 0), se(voce.salvezza = 'Destrezza', mod(bersaglio.destrezza) + se(bersaglio.salvezza_destrezza = 'Competente', bersaglio.competenza, 0), se(voce.salvezza = 'Costituzione', mod(bersaglio.costituzione) + se(bersaglio.salvezza_costituzione = 'Competente', bersaglio.competenza, 0), se(voce.salvezza = 'Intelligenza', mod(bersaglio.intelligenza) + se(bersaglio.salvezza_intelligenza = 'Competente', bersaglio.competenza, 0), se(voce.salvezza = 'Saggezza', mod(bersaglio.saggezza) + se(bersaglio.salvezza_saggezza = 'Competente', bersaglio.competenza, 0), se(voce.salvezza = 'Carisma', mod(bersaglio.carisma) + se(bersaglio.salvezza_carisma = 'Competente', bersaglio.competenza, 0), 0))))))",
+          "comparison": ">=",
+          "threshold": "cd_incantesimi",
+          "target_rolls": true,
+          "effect": "voce.dadi",
+          "reduced": "voce.meta_se_si_salva",
+          "over": "punti_ferita",
+          "cost_field": "se(voce.livello = 1, 'slot_di_primo_livello', se(voce.livello = 2, 'slot_di_secondo_livello', se(voce.livello = 3, 'slot_di_terzo_livello', 'slot_di_livello_superiore')))",
+          "cost": "min(voce.livello, 1)",
+          "text": "Il tiro salvezza lo fa il bersaglio, che subisce il danno se non raggiunge la classe difficoltà."
+        },
+        {
+          "id": 105,
+          "name": "Lancia senza tiro",
+          "icon": "star",
+          "per": "incantesimi",
+          "when": "voce.come_colpisce = 'Colpisce sempre'",
+          "effect": "voce.dadi * se(voce.colpi_da_dividere > 0, giu((voce.colpi_da_dividere + quanti_bersagli - quale_bersaglio) / quanti_bersagli), 1)",
+          "over": "punti_ferita",
+          "cost_field": "se(voce.livello = 1, 'slot_di_primo_livello', se(voce.livello = 2, 'slot_di_secondo_livello', se(voce.livello = 3, 'slot_di_terzo_livello', 'slot_di_livello_superiore')))",
+          "cost": "min(voce.livello, 1)"
+        },
+        {
+          "id": 106,
+          "name": "Cura con",
+          "icon": "potion",
+          "per": "incantesimi",
+          "when": "voce.come_colpisce = 'Cura'",
+          "effect": "voce.dadi + modificatore_magico",
+          "over": "punti_ferita",
+          "toward": "adds",
+          "cost_field": "se(voce.livello = 1, 'slot_di_primo_livello', se(voce.livello = 2, 'slot_di_secondo_livello', se(voce.livello = 3, 'slot_di_terzo_livello', 'slot_di_livello_superiore')))",
+          "cost": "min(voce.livello, 1)"
+        },
+        {
+          "id": 107,
+          "name": "Riprendi fiato",
+          "icon": "clock",
+          "effect": "1d(dado_vita) + mod(costituzione)",
+          "over": "punti_ferita",
+          "toward": "adds",
+          "target": "self",
+          "text": "Durante un riposo breve usa un dado vita per recuperare punti ferita."
+        }
+      ]
+    },
+    {
+      "key": "monster",
+      "name": "Mostro",
+      "plural": "Mostri",
+      "icon": "monster",
+      "color": "red",
+      "descr": "Le creature da affrontare, che possono entrare in scena in più copie.",
+      "role": "opponent",
+      "initiative": "1d20 + mod(destrezza)",
+      "fields": [
+        {
+          "key": "tipo_di_creatura",
+          "name": "Tipo di creatura",
+          "kind": "choice",
+          "choices": [
+            "Animale",
+            "Persona",
+            "Creatura costruita",
+            "Spirito",
+            "Pianta",
+            "Essere enorme"
+          ],
+          "highlighted": true,
+          "section": "Creatura"
+        },
+        {
+          "key": "pericolosita",
+          "name": "Pericolosità",
+          "kind": "text",
+          "highlighted": true,
+          "section": "Creatura"
+        },
+        {
+          "key": "velocita_in_metri",
+          "name": "Velocità in metri",
+          "kind": "number",
+          "formula": "9",
+          "section": "Creatura"
+        },
+        {
+          "key": "punti_ferita",
+          "name": "Punti ferita",
+          "kind": "resource",
+          "formula": "pf_massimi",
+          "highlighted": true,
+          "section": "Combattimento"
+        },
+        {
+          "key": "pf_massimi",
+          "name": "PF massimi",
+          "kind": "number",
+          "formula": "10",
+          "section": "Combattimento"
+        },
+        {
+          "key": "classe_armatura",
+          "name": "Classe armatura",
+          "kind": "number",
+          "formula": "12",
+          "highlighted": true,
+          "section": "Combattimento"
+        },
+        {
+          "key": "attacco",
+          "name": "Attacco",
+          "kind": "text",
+          "formula": "Attacchi dei mostri",
+          "section": "Combattimento"
+        },
+        {
+          "key": "bonus_di_attacco",
+          "name": "Bonus di attacco",
+          "kind": "number",
+          "formula": "4",
+          "section": "Combattimento"
+        },
+        {
+          "key": "danno",
+          "name": "Danno",
+          "kind": "roll",
+          "formula": "Danni dei mostri",
+          "section": "Combattimento"
+        },
+        {
+          "key": "secondo_attacco",
+          "name": "Secondo attacco",
+          "kind": "text",
+          "section": "Combattimento"
+        },
+        {
+          "key": "bonus_del_secondo",
+          "name": "Bonus del secondo",
+          "kind": "number",
+          "section": "Combattimento"
+        },
+        {
+          "key": "danno_del_secondo",
+          "name": "Danno del secondo",
+          "kind": "roll",
+          "section": "Combattimento"
+        },
+        {
+          "key": "competenza",
+          "name": "Competenza",
+          "kind": "number",
+          "formula": "2",
+          "section": "Combattimento"
+        },
+        {
+          "key": "forza",
+          "name": "Forza",
+          "kind": "number",
+          "formula": "10",
+          "roll_expr": "1d20 + mod(valore)",
+          "section": "Caratteristiche"
+        },
+        {
+          "key": "destrezza",
+          "name": "Destrezza",
+          "kind": "number",
+          "formula": "10",
+          "roll_expr": "1d20 + mod(valore)",
+          "section": "Caratteristiche"
+        },
+        {
+          "key": "costituzione",
+          "name": "Costituzione",
+          "kind": "number",
+          "formula": "10",
+          "roll_expr": "1d20 + mod(valore)",
+          "section": "Caratteristiche"
+        },
+        {
+          "key": "intelligenza",
+          "name": "Intelligenza",
+          "kind": "number",
+          "formula": "10",
+          "roll_expr": "1d20 + mod(valore)",
+          "section": "Caratteristiche"
+        },
+        {
+          "key": "saggezza",
+          "name": "Saggezza",
+          "kind": "number",
+          "formula": "10",
+          "roll_expr": "1d20 + mod(valore)",
+          "section": "Caratteristiche"
+        },
+        {
+          "key": "carisma",
+          "name": "Carisma",
+          "kind": "number",
+          "formula": "10",
+          "roll_expr": "1d20 + mod(valore)",
+          "section": "Caratteristiche"
+        },
+        {
+          "key": "salvezza_forza",
+          "name": "TS Forza",
+          "kind": "choice",
+          "choices": [
+            "Competente"
+          ],
+          "roll_expr": "1d20 + mod(forza) + se(valore = 'Competente', competenza, 0) + se(valore = 'Maestria', competenza * 2, 0)",
+          "section": "Tiri salvezza"
+        },
+        {
+          "key": "salvezza_destrezza",
+          "name": "TS Destrezza",
+          "kind": "choice",
+          "choices": [
+            "Competente"
+          ],
+          "roll_expr": "1d20 + mod(destrezza) + se(valore = 'Competente', competenza, 0) + se(valore = 'Maestria', competenza * 2, 0)",
+          "section": "Tiri salvezza"
+        },
+        {
+          "key": "salvezza_costituzione",
+          "name": "TS Costituzione",
+          "kind": "choice",
+          "choices": [
+            "Competente"
+          ],
+          "roll_expr": "1d20 + mod(costituzione) + se(valore = 'Competente', competenza, 0) + se(valore = 'Maestria', competenza * 2, 0)",
+          "section": "Tiri salvezza"
+        },
+        {
+          "key": "salvezza_intelligenza",
+          "name": "TS Intelligenza",
+          "kind": "choice",
+          "choices": [
+            "Competente"
+          ],
+          "roll_expr": "1d20 + mod(intelligenza) + se(valore = 'Competente', competenza, 0) + se(valore = 'Maestria', competenza * 2, 0)",
+          "section": "Tiri salvezza"
+        },
+        {
+          "key": "salvezza_saggezza",
+          "name": "TS Saggezza",
+          "kind": "choice",
+          "choices": [
+            "Competente"
+          ],
+          "roll_expr": "1d20 + mod(saggezza) + se(valore = 'Competente', competenza, 0) + se(valore = 'Maestria', competenza * 2, 0)",
+          "section": "Tiri salvezza"
+        },
+        {
+          "key": "salvezza_carisma",
+          "name": "TS Carisma",
+          "kind": "choice",
+          "choices": [
+            "Competente"
+          ],
+          "roll_expr": "1d20 + mod(carisma) + se(valore = 'Competente', competenza, 0) + se(valore = 'Maestria', competenza * 2, 0)",
+          "section": "Tiri salvezza"
+        },
+        {
+          "key": "tratti_speciali",
+          "name": "Tratti speciali",
+          "kind": "area",
+          "section": "Capacità"
+        },
+        {
+          "key": "debolezza",
+          "name": "Debolezza",
+          "kind": "area",
+          "secret": true,
+          "section": "Capacità"
+        }
+      ],
+      "actions": [
+        {
+          "id": 108,
+          "name": "Attacco",
+          "icon": "swords",
+          "roll_expr": "1d20 + bonus_di_attacco",
+          "comparison": ">=",
+          "threshold": "bersaglio.classe_armatura",
+          "critical": 20,
+          "effect": "danno",
+          "over": "punti_ferita"
+        },
+        {
+          "id": 109,
+          "name": "Secondo attacco",
+          "icon": "sword",
+          "when": "secondo_attacco != ''",
+          "roll_expr": "1d20 + bonus_del_secondo",
+          "comparison": ">=",
+          "threshold": "bersaglio.classe_armatura",
+          "critical": 20,
+          "effect": "danno_del_secondo",
+          "over": "punti_ferita"
+        }
+      ]
+    },
+    {
+      "key": "weapon",
+      "name": "Arma",
+      "plural": "Armi",
+      "icon": "sword",
+      "color": "ochre",
+      "descr": "Le armi con i loro danni, da collegare a chi le usa.",
+      "role": "",
+      "initiative": "",
+      "fields": [
+        {
+          "key": "danno",
+          "name": "Danno",
+          "kind": "roll",
+          "highlighted": true,
+          "section": "Arma"
+        },
+        {
+          "key": "tipo_di_danno",
+          "name": "Tipo di danno",
+          "kind": "choice",
+          "choices": [
+            "Contundente",
+            "Perforante",
+            "Tagliente",
+            "Fuoco",
+            "Freddo",
+            "Fulmine",
+            "Radiante"
+          ],
+          "highlighted": true,
+          "section": "Arma"
+        },
+        {
+          "key": "finezza",
+          "name": "Finezza",
+          "kind": "tick",
+          "hint": "Si può usare Destrezza al posto di Forza",
+          "section": "Arma"
+        },
+        {
+          "key": "a_distanza",
+          "name": "A distanza",
+          "kind": "tick",
+          "section": "Arma"
+        },
+        {
+          "key": "peso_in_kg",
+          "name": "Peso in kg",
+          "kind": "number",
+          "section": "Arma"
+        },
+        {
+          "key": "costo_in_monete_d_oro",
+          "name": "Costo in monete d'oro",
+          "kind": "number",
+          "section": "Arma"
+        }
+      ],
+      "actions": []
+    },
+    {
+      "key": "spell",
+      "name": "Incantesimo",
+      "plural": "Incantesimi",
+      "icon": "magic",
+      "color": "purple",
+      "descr": "Gli incantesimi, da collegare a chi li conosce.",
+      "role": "",
+      "initiative": "",
+      "fields": [
+        {
+          "key": "livello",
+          "name": "Livello",
+          "kind": "number",
+          "highlighted": true,
+          "hint": "Zero per quelli che si possono lanciare sempre",
+          "section": "Incantesimo"
+        },
+        {
+          "key": "origine",
+          "name": "Origine",
+          "kind": "choice",
+          "choices": [
+            "Fuoco",
+            "Luce",
+            "Ferro",
+            "Radici",
+            "Sogno",
+            "Vento"
+          ],
+          "section": "Incantesimo"
+        },
+        {
+          "key": "come_colpisce",
+          "name": "Come colpisce",
+          "kind": "choice",
+          "choices": [
+            "Tiro per colpire",
+            "Tiro salvezza",
+            "Colpisce sempre",
+            "Cura"
+          ],
+          "highlighted": true,
+          "section": "Incantesimo"
+        },
+        {
+          "key": "salvezza",
+          "name": "Salvezza",
+          "kind": "choice",
+          "choices": [
+            "Forza",
+            "Destrezza",
+            "Costituzione",
+            "Intelligenza",
+            "Saggezza",
+            "Carisma"
+          ],
+          "section": "Incantesimo"
+        },
+        {
+          "key": "dadi",
+          "name": "Dadi",
+          "kind": "roll",
+          "highlighted": true,
+          "section": "Incantesimo"
+        },
+        {
+          "key": "colpi_da_dividere",
+          "name": "Colpi da dividere",
+          "kind": "number",
+          "hint": "Per gli incantesimi come Sciame di aghi, che ripartiscono i colpi tra i bersagli. I dadi sono quelli di un colpo solo.",
+          "section": "Incantesimo"
+        },
+        {
+          "key": "meta_se_si_salva",
+          "name": "Metà se si salva",
+          "kind": "tick",
+          "hint": "Chi supera il tiro salvezza subisce la metà dei danni",
+          "section": "Incantesimo"
+        },
+        {
+          "key": "gittata",
+          "name": "Gittata",
+          "kind": "text",
+          "section": "Incantesimo"
+        },
+        {
+          "key": "durata",
+          "name": "Durata",
+          "kind": "text",
+          "section": "Incantesimo"
+        }
+      ],
+      "actions": []
+    },
+    {
+      "key": "item",
+      "name": "Oggetto",
+      "plural": "Oggetti",
+      "icon": "backpack",
+      "color": "ochre",
+      "descr": "L'equipaggiamento e i tesori che si trovano in viaggio.",
+      "role": "",
+      "initiative": "",
+      "fields": [
+        {
+          "key": "rarita",
+          "name": "Rarità",
+          "kind": "choice",
+          "choices": [
+            "Comune",
+            "Non comune",
+            "Raro",
+            "Molto raro",
+            "Leggendario"
+          ],
+          "highlighted": true,
+          "section": "Oggetto"
+        },
+        {
+          "key": "peso_in_kg",
+          "name": "Peso in kg",
+          "kind": "number",
+          "section": "Oggetto"
+        },
+        {
+          "key": "costo_in_monete_d_oro",
+          "name": "Costo in monete d'oro",
+          "kind": "number",
+          "section": "Oggetto"
+        },
+        {
+          "key": "potere_nascosto",
+          "name": "Potere nascosto",
+          "kind": "area",
+          "secret": true,
+          "section": "Oggetto"
+        }
+      ],
+      "actions": []
+    },
+    {
+      "key": "npc",
+      "name": "Personaggio non giocante",
+      "plural": "Personaggi non giocanti",
+      "icon": "person",
+      "color": "blue",
+      "descr": "Le persone che il gruppo incontra, dagli alleati ai rivali.",
+      "role": "",
+      "initiative": "",
+      "fields": [
+        {
+          "key": "ruolo",
+          "name": "Ruolo",
+          "kind": "text",
+          "highlighted": true,
+          "formula": "Mestieri",
+          "section": "Chi è"
+        },
+        {
+          "key": "si_trova_in",
+          "name": "Si trova in",
+          "kind": "bond",
+          "toward": "place",
+          "section": "Chi è"
+        },
+        {
+          "key": "che_cosa_vuole",
+          "name": "Che cosa vuole",
+          "kind": "text",
+          "section": "Chi è"
+        },
+        {
+          "key": "modo_di_fare",
+          "name": "Modo di fare",
+          "kind": "text",
+          "formula": "Modi di fare",
+          "section": "Chi è"
+        },
+        {
+          "key": "che_cosa_nasconde",
+          "name": "Che cosa nasconde",
+          "kind": "area",
+          "secret": true,
+          "section": "Chi è"
+        }
+      ],
+      "actions": []
+    },
+    {
+      "key": "faction",
+      "name": "Fazione",
+      "plural": "Fazioni",
+      "icon": "compendium",
+      "color": "blue",
+      "descr": "Gilde, ordini, culti e casate con i loro obiettivi.",
+      "role": "",
+      "initiative": "",
+      "fields": [
+        {
+          "key": "scopo",
+          "name": "Scopo",
+          "kind": "text",
+          "highlighted": true,
+          "section": "Fazione"
+        },
+        {
+          "key": "influenza",
+          "name": "Influenza",
+          "kind": "choice",
+          "choices": [
+            "Nascosta",
+            "Locale",
+            "Regionale",
+            "Tutto il regno"
+          ],
+          "highlighted": true,
+          "section": "Fazione"
+        },
+        {
+          "key": "metodo",
+          "name": "Metodo",
+          "kind": "text",
+          "section": "Fazione"
+        },
+        {
+          "key": "chi_la_guida",
+          "name": "Chi la guida",
+          "kind": "bond",
+          "toward": "npc",
+          "section": "Fazione"
+        },
+        {
+          "key": "sede",
+          "name": "Sede",
+          "kind": "bond",
+          "toward": "place",
+          "section": "Fazione"
+        },
+        {
+          "key": "alleati",
+          "name": "Alleati",
+          "kind": "bonds",
+          "toward": "faction",
+          "section": "Fazione"
+        },
+        {
+          "key": "piano_segreto",
+          "name": "Piano segreto",
+          "kind": "area",
+          "secret": true,
+          "section": "Fazione"
+        }
+      ],
+      "actions": []
+    },
+    {
+      "key": "place",
+      "name": "Luogo",
+      "plural": "Luoghi",
+      "icon": "maps",
+      "color": "green",
+      "descr": "Città, rovine, singole stanze o interi pianeti da visitare.",
+      "role": "",
+      "initiative": "",
+      "fields": [
+        {
+          "key": "atmosfera",
+          "name": "Atmosfera",
+          "kind": "text",
+          "highlighted": true,
+          "section": "Luogo"
+        },
+        {
+          "key": "fa_parte_di",
+          "name": "Fa parte di",
+          "kind": "bond",
+          "toward": "place",
+          "section": "Luogo"
+        },
+        {
+          "key": "chi_ci_vive",
+          "name": "Chi ci vive",
+          "kind": "bonds",
+          "toward": "npc",
+          "section": "Luogo"
+        },
+        {
+          "key": "pericolo_nascosto",
+          "name": "Pericolo nascosto",
+          "kind": "area",
+          "secret": true,
+          "section": "Luogo"
+        }
+      ],
+      "actions": []
+    },
+    {
+      "key": "quest",
+      "name": "Missione",
+      "plural": "Missioni",
+      "icon": "reminder",
+      "color": "blue",
+      "descr": "Gli incarichi del gruppo, con la ricompensa e lo stato di avanzamento.",
+      "role": "",
+      "initiative": "",
+      "fields": [
+        {
+          "key": "stato",
+          "name": "Stato",
+          "kind": "choice",
+          "choices": [
+            "Da iniziare",
+            "In corso",
+            "Conclusa"
+          ],
+          "highlighted": true,
+          "section": "Missione"
+        },
+        {
+          "key": "chi_la_affida",
+          "name": "Chi la affida",
+          "kind": "bond",
+          "toward": "npc",
+          "section": "Missione"
+        },
+        {
+          "key": "dove",
+          "name": "Dove",
+          "kind": "bond",
+          "toward": "place",
+          "section": "Missione"
+        },
+        {
+          "key": "ricompensa",
+          "name": "Ricompensa",
+          "kind": "text",
+          "section": "Missione"
+        }
+      ],
+      "actions": []
+    },
+    {
+      "key": "note",
+      "name": "Appunto",
+      "plural": "Appunti",
+      "icon": "quill",
+      "color": "purple",
+      "descr": "Note di testo libero, in cui puoi collegare le altre schede.",
+      "role": "",
+      "initiative": "",
+      "fields": [],
+      "actions": []
+    }
+  ],
+  "tables": [
+    {
+      "id": 200,
+      "name": "Nomi",
+      "lines": [
+        "Aldina",
+        "Berto",
+        "Corvino",
+        "Dalia",
+        "Esterina",
+        "Fulco",
+        "Gisla",
+        "Ilario",
+        "Lunetta",
+        "Orso",
+        "Rovena",
+        "Sabina",
+        "Tebaldo",
+        "Ulrica",
+        "Vanni",
+        "Zelinda"
+      ]
+    },
+    {
+      "id": 201,
+      "name": "Cognomi",
+      "lines": [
+        "Acquafredda",
+        "Boscolungo",
+        "Candela",
+        "Dell'Orto",
+        "Fiordispina",
+        "Malerba",
+        "Pennabianca",
+        "Roccaforte",
+        "Sottovento",
+        "Trecase"
+      ]
+    },
+    {
+      "id": 202,
+      "name": "Nomi: Mostri",
+      "lines": [
+        "Zannastorta",
+        "Il Muto",
+        "Rodiossa",
+        "Madre Fango",
+        "Occhio Spento",
+        "Il Signore del Pozzo",
+        "Novedita",
+        "Vecchia Ruggine"
+      ]
+    },
+    {
+      "id": 203,
+      "name": "Mestieri",
+      "lines": [
+        "fabbro",
+        "locandiere",
+        "guardia del ponte",
+        "commerciante di mappe",
+        "erborista",
+        "custode del campanile",
+        "fabbricante di candele",
+        "becchino",
+        "tessitore",
+        "apicoltore"
+      ]
+    },
+    {
+      "id": 204,
+      "name": "Modi di fare",
+      "lines": [
+        "Parla a voce bassissima",
+        "Ride prima di finire la frase",
+        "Non guarda mai negli occhi",
+        "Ripete l'ultima parola che sente",
+        "Conta le monete mentre ascolta",
+        "Ha sempre fretta",
+        "Fa domande invece di rispondere",
+        "Offre da mangiare a tutti"
+      ]
+    },
+    {
+      "id": 205,
+      "name": "Desideri",
+      "lines": [
+        "saldare un vecchio debito",
+        "avere notizie di un fratello in mare",
+        "lasciare il villaggio prima dell'inverno",
+        "scoprire chi sta mentendo",
+        "vincere la gara del raccolto",
+        "dormire una notte intera"
+      ]
+    },
+    {
+      "id": 206,
+      "name": "Passante",
+      "lines": [
+        "{Nomi} {Cognomi}, {Mestieri}. {Modi di fare} e vorrebbe {Desideri}."
+      ]
+    },
+    {
+      "id": 207,
+      "name": "Animali",
+      "lines": [
+        "Gallo",
+        "Tasso",
+        "Montone",
+        "Gufo",
+        "Cervo",
+        "Falco",
+        "Lupo",
+        "Merlo"
+      ]
+    },
+    {
+      "id": 208,
+      "name": "Cose",
+      "lines": [
+        "Piccone",
+        "Paiolo",
+        "Boccale",
+        "Martello",
+        "Barile",
+        "Mantello",
+        "Campanello",
+        "Violino"
+      ]
+    },
+    {
+      "id": 209,
+      "name": "Insegne di locanda",
+      "lines": [
+        "Il {Animali} e il {Cose}",
+        "Il {Animali} {rosso|dorato|addormentato|a tre zampe}",
+        "Il {Cose} {rotto|d'argento|del re}"
+      ]
+    },
+    {
+      "id": 210,
+      "name": "Voci di paese",
+      "lines": [
+        "Di notte il mulino gira anche quando non c'è vento.",
+        "{Nomi} {Cognomi} è tornato dal bosco con le scarpe di un altro.",
+        "Un forestiero paga bene le vecchie chiavi.",
+        "Il pozzo ha restituito un secchio che nessuno aveva perso.",
+        "La campana ha suonato quattro volte, ma chi la suona era alla locanda \"{Insegne di locanda}\"."
+      ]
+    },
+    {
+      "id": 211,
+      "name": "Tempo",
+      "lines": [
+        "Pioggia sottile e niente vento",
+        "Un sole freddo con le ombre lunghe",
+        "Nebbia fino alle ginocchia",
+        "Vento che sa di neve",
+        "Cielo sereno, e troppe stelle"
+      ]
+    },
+    {
+      "id": 213,
+      "name": "Tesoro",
+      "lines": [
+        "4x {3d6} monete d'oro",
+        "Una gemma da {1d6 * 10} monete d'oro",
+        "Una fiala di acqua amara",
+        "Una mappa incompleta",
+        "Una lettera firmata {Nomi} {Cognomi}"
+      ]
+    },
+    {
+      "id": 214,
+      "name": "Attacchi dei mostri",
+      "lines": [
+        "Artigli",
+        "Morso",
+        "Clava",
+        "Coda",
+        "Pungiglione",
+        "Lama arrugginita"
+      ]
+    },
+    {
+      "id": 215,
+      "name": "Danni dei mostri",
+      "lines": [
+        "2x 1d6 + 2",
+        "1d8 + 1",
+        "1d4 + 3",
+        "2d4 + 1"
+      ]
+    }
+  ],
+  "last_id": 1000
+}
