@@ -12,7 +12,7 @@ PORT="${YARNBARD_PORT:-8100}"
 
 if [ ! -x ./yarnbard ] || [ -n "$(find src package.blood package.lock -newer ./yarnbard 2>/dev/null | head -n 1)" ]; then
     if ! command -v blood >/dev/null; then
-        echo "Yarnbard needs the Blood compiler, which is not installed. See the README."
+        echo "Yarnbard needs the Blood compiler, which is not installed. See docs/DEVELOPMENT.md."
         exit 1
     fi
     echo "Building Yarnbard..."

@@ -1,6 +1,36 @@
-# How the code works
+# Development notes
 
-Yarnbard is a single web server written in Blood 0.0.28. It draws every page as HTML on the server, and a small script in the browser keeps the page up to date. The front end has no build step and no dependencies.
+This file is for people who want to run Yarnbard in a particular way, look inside it or contribute. To simply play, the [README](../README.md) is enough.
+
+## Building and running
+
+Yarnbard is written in Blood and needs version 0.0.28 of its compiler, installed in `~/.blood`. `./start.sh` is made for Linux, and it uses `ss` and `ip` from the iproute2 package. It compiles the app when a source file is newer than the program, then starts it.
+
+| To change | Write |
+|---|---|
+| The folder of the worlds, which is `Worlds` unless you say otherwise | `./start.sh /path/to/worlds` |
+| The port, which is 8100 | `YARNBARD_PORT=8101 ./start.sh` |
+| The language of the terminal and of new browsers | `YARNBARD_LANGUAGE=it ./start.sh` |
+
+## Addresses and network
+
+The app listens on every network interface of the computer. When it starts, it prints a link for the Game Master with `localhost` and one for each IPv4 address that `ip` reports. `start.sh` leaves out the virtual interfaces of Docker and of virtual machines, whose names start with `docker`, `br-`, `veth` or `virbr`. If a wrong address shows up or yours is missing, change the filter in the line that sets `ADDRESSES`.
+
+The links for the players repeat the address in the Game Master's browser. When the page was opened with `localhost`, the links only work on that computer, so the app shows a warning. Open the page again with the address of the local network, or with the one given by a VPN, and copy the links from there.
+
+If a player cannot connect, check that the firewall lets the port through and that both computers are on the same network. The app speaks plain HTTP and the link of the Game Master opens everything, so keep it on a private network and do not expose it to the internet.
+
+## Project layout
+
+| Folder | Contents |
+|---|---|
+| `src` | The server and the pages, in Blood, with the unit tests next to them |
+| `static` | The script of the pages, the guided tour, the style, the drawings and the fonts |
+| `locales` | The guides for the Game Master and for the players, and the Italian texts of the interface |
+| `presets` | The systems to start from, one folder for each language |
+| `tests` | The checks that need a running server or a browser |
+
+Yarnbard is a single web server. It draws every page as HTML, and a small script in the browser keeps the page up to date. The front end has no build step and no dependencies.
 
 ## Modules
 
@@ -82,7 +112,7 @@ A block that starts with `> [!secret]` belongs to the Game Master, and `> [!secr
 
 ## Tests
 
-`sh tests/run_all.sh` compiles and runs everything in a few minutes, each check on its own server. The folder in `T` receives the logs.
+`sh tests/run_all.sh` compiles and runs everything in a few minutes, each check on its own server. It needs Python 3.11, Node 22 and Chromium. The folder in `T` receives the logs.
 
 | Check | What it covers |
 |---|---|
@@ -101,7 +131,9 @@ A block that starts with `> [!secret]` belongs to the Game Master, and `> [!secr
 | `tests/browser/words.mjs` | Words broken in half and columns too narrow, at twelve widths |
 | `tests/browser/spacing.mjs`, `overflow.mjs` | Text that leaves its box and misaligned buttons, to run by hand |
 
-## Adding things
+## Contributing
+
+Open an issue before a large change, so we can agree on it first. A pull request should pass `sh tests/run_all.sh`.
 
 - A new command needs a branch in the handler of its family, and a check in `tests/server`.
 - A new text goes between marks in the code and gets its translation in `locales/it/texts.json`. `languages.py` fails when one is missing.

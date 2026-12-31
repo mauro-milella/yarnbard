@@ -1,4 +1,4 @@
-/// Yarnbard, a workshop for tabletop role-playing worlds.
+/// Yarnbard, a web app to create and play tabletop role-playing games.
 Package {
     name: "yarnbard"
     version: "0.1.0"
