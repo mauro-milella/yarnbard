@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/images/logo.svg" width="360" alt="Yarnbard, with a y and a b that share one stem and are joined by a red thread"></p>
+<p align="center"><img src="docs/images/logo.svg" width="360" alt="Yarnbard, with a y and a b that share a needle as their stem and a red thread through its eye"></p>
 
 # Yarnbard
 
