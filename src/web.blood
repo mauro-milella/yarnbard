@@ -831,6 +831,12 @@ fn compose(
         ), m: yarnbard.model.world(now.s, all_entities), g: now.g.clone(), who: who.clone(),
         path_in_vault: path_in_vault.clone(), q: q.to_vec(), host: host.clone(), lang: lang.clone(), vault: vault, version: now.version, open_world: name.clone(),
     }
+    // Only this copy changes, because the file of the world keeps the names it was created with.
+    for i in 0..p.m.s.types.len() {
+        p.m.s.types[i].name = yarnbard.language.template_text(p.m.s.types[i].name, lang)
+        p.m.s.types[i].plural = yarnbard.language.template_text(p.m.s.types[i].plural, lang)
+        p.m.s.types[i].descr = yarnbard.language.template_text(p.m.s.types[i].descr, lang)
+    }
     if who.gm() {
         let (recent, after) = recent_of(state, name)
         p.recent = recent; p.after = after

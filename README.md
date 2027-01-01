@@ -1,4 +1,4 @@
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.svg"><img src="docs/images/logo.svg" width="340" alt="Yarnbard, with a y and a b that share one stem and are joined by a red thread"></picture></p>
+<p align="center"><img src="docs/images/logo.svg" width="360" alt="Yarnbard, with a y and a b that share one stem and are joined by a red thread"></p>
 
 # Yarnbard
 

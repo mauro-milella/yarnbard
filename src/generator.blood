@@ -70,11 +70,16 @@ fn rows(c: yarnbard.play.Change, name: str) -> Vec<str> {
     r
 }
 
+/// A template is also found by its name in the other language, which is the one the page may show.
+fn same_template(a: str, b: str) -> bool {
+    same(yarnbard.language.template_text(a, "en"), yarnbard.language.template_text(b.trim(), "en"))
+}
+
 /// The names of the sheets of a type, so that a combination can use the places and the characters of the world.
 fn sheets(c: yarnbard.play.Change, name: str, open: bool) -> Vec<str> {
     let r: Vec<str> = []
     for t in c.m.s.types {
-        if !same(t.plural, name) && !same(t.name, name) { continue }
+        if !same_template(t.plural, name) && !same_template(t.name, name) { continue }
         for e in yarnbard.notes.readable_ones(
             c.m.all_entities,
             c.m.s,

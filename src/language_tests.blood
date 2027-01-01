@@ -18,3 +18,10 @@ test "English only loses the marks" {
 }
 
 test "a person cannot write our marks" { assert without_marks("⸢x⸱y⸣") == "[x|y]" }
+
+test "the ready-made templates follow the interface and the others stay" {
+    assert template_text("Characters", "it") == "Personaggi"
+    assert template_text("Personaggi", "en") == "Characters"
+    assert template_text("Characters", "en") == "Characters"
+    assert template_text("Heroes", "it") == "Heroes"
+}

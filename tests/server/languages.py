@@ -335,6 +335,19 @@ check('the page can change the cookie of the language', 'HttpOnly' not in str([c
 z = Person(plain, 'en')
 z.get(g)
 check('whoever already chose is not changed', "<html lang='en'" in z.get('/'))
+# A world keeps the names it was created with, but the menus follow the interface.
+NAMES = {'en': ('Characters', 'Non-player characters', 'Notes'), 'it': ('Personaggi', 'Personaggi non giocanti', 'Appunti')}
+for w, shown, hidden in (('ready-campaign world', 'it', 'en'), ('ready-campaign mondo', 'en', 'it')):
+    gm.world, gm.language = w, shown
+    page = gm.get('/')
+    check(
+        f'menus of {w} in {shown}',
+        all(f'<span>{x}</span>' in page for x in NAMES[shown]) and not any(f'<span>{x}</span>' in page for x in NAMES[hidden]),
+    )
+    for x in (NAMES[shown][0], NAMES[hidden][0]):
+        found = gm.get('/generate?' + urllib.parse.urlencode({'f': '{' + x + '}', 'n': 3}))
+        check(f'{x} draws a sheet of {w}', '{' not in found.split('<body')[-1][:400] and len(found) > 5, found[:200])
+gm.world, gm.language = 'ready-campaign mondo', 'it'
 r = gm.post(command='world.delete', world='blank', confirm='x')
 check('errors in Italian', not ENGLISH.search(r[1]), r)
 r = gm.post(command='world.delete', world='blank mondo', word='elimina')

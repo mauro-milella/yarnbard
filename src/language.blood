@@ -114,3 +114,44 @@ pub fn words_of(lang: str) -> Map<str, str> needs { std.sys.Fs } {
     if lang != "it" { return Map.new() }
     std.json.decode<Map<str, str>>(std.sys.Fs.read_text("locales/it/texts.json") ?? "{}") catch { _ => Map.new() }
 }
+
+/// The names and the descriptions of the templates in the ready-made systems, in English and in Italian.
+/// They are copied into a world when it is created, so a world can be in one language and the interface in the other.
+const TEMPLATES: [(str, str); 30] = [
+    ("Character", "Personaggio"),
+    ("Characters", "Personaggi"),
+    ("The sheets of the heroes, to give to the players.", "Le schede degli eroi, da assegnare ai giocatori."),
+    ("Monster", "Mostro"),
+    ("Monsters", "Mostri"),
+    ("The creatures to fight, which can enter the scene in several copies.", "Le creature da affrontare, che possono entrare in scena in più copie."),
+    ("Weapon", "Arma"),
+    ("Weapons", "Armi"),
+    ("Weapons with their damage, to link to whoever uses them.", "Le armi con i loro danni, da collegare a chi le usa."),
+    ("Spell", "Incantesimo"),
+    ("Spells", "Incantesimi"),
+    ("Spells, to link to whoever knows them.", "Gli incantesimi, da collegare a chi li conosce."),
+    ("Item", "Oggetto"),
+    ("Items", "Oggetti"),
+    ("The equipment and the treasures found along the way.", "L'equipaggiamento e i tesori che si trovano in viaggio."),
+    ("Non-player character", "Personaggio non giocante"),
+    ("Non-player characters", "Personaggi non giocanti"),
+    ("The people the group meets, from allies to rivals.", "Le persone che il gruppo incontra, dagli alleati ai rivali."),
+    ("Faction", "Fazione"),
+    ("Factions", "Fazioni"),
+    ("Guilds, orders, cults and noble houses with their goals.", "Gilde, ordini, culti e casate con i loro obiettivi."),
+    ("Place", "Luogo"),
+    ("Places", "Luoghi"),
+    ("Cities, ruins, single rooms or whole planets to visit.", "Città, rovine, singole stanze o interi pianeti da visitare."),
+    ("Quest", "Missione"),
+    ("Quests", "Missioni"),
+    ("The jobs of the group, with their reward and their progress.", "Gli incarichi del gruppo, con la ricompensa e lo stato di avanzamento."),
+    ("Note", "Appunto"),
+    ("Notes", "Appunti"),
+    ("Free text, where you can link the other sheets.", "Note di testo libero, in cui puoi collegare le altre schede."),
+]
+
+/// A text of a ready-made template in the language of the interface. What a person wrote stays as it is.
+pub fn template_text(s: str, lang: str) -> str {
+    for x in TEMPLATES { if s == x.0 || s == x.1 { return if lang == "it" { x.1.clone() } else { x.0.clone() } } }
+    s.clone()
+}
