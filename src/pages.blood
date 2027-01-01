@@ -58,7 +58,7 @@ pub fn is_general(p: Page) -> bool {
 /// The left column, or the top bar on the general pages.
 pub fn navigation(p: Page) -> html.Html {
     if is_general(p) {
-        return html"<nav class='top-bar'><a class='mark red' href='/worlds'>${icon_svg("yarnbard")}Yarnbard</a><div
+        return html"<nav class='top-bar'><a class='mark red' href='/worlds' aria-label='Yarnbard'>${icon_svg("yarnbard")}</a><div
             class='group-menu'>${
                 menu_item(p, "/worlds", "⸢My worlds⸣", "world", "green", "")
             }${

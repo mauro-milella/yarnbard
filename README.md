@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/images/logo.svg" width="120" alt="A ball of yarn wearing the feathered cap of a bard"></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.svg"><img src="docs/images/logo.svg" width="340" alt="Yarnbard, with a y and a b that share one stem and are joined by a red thread"></picture></p>
 
 # Yarnbard
 
