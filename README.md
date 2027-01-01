@@ -36,13 +36,62 @@ Everything you write is kept in a folder of Markdown files on your computer, whi
 
 ## Start playing
 
-Yarnbard runs on Linux and needs the Blood compiler. Download the project, open a terminal in its folder and write
+Yarnbard is written in [Blood](https://github.com/anomalyco/blood), so you need its compiler to build the app. Linux is the system it is developed and tested on. The code also compiles for macOS and Windows, but nobody has tried the app there yet, so please [open an issue](https://github.com/mauro-milella/yarnbard/issues) if something does not work.
+
+When the app starts, it prints a link in the terminal. Open it in your browser and choose "Start the tour", which builds a first character with you and takes it into a fight.
+
+### Linux
+
+Install Clang 16 or newer with your package manager, then install Blood and start the app.
 
 ```sh
+curl -fsSL https://blood-lang.org/install.sh | sh
+git clone https://github.com/mauro-milella/yarnbard.git
+cd yarnbard
 ./start.sh
 ```
 
-Open the link that appears, then choose "Start the tour". It builds a first character with you and takes it into a fight.
+### macOS
+
+You need a Mac with Apple Silicon and macOS 15 or newer. The first command installs the developer tools from Apple, and you should wait for it to finish before you go on.
+
+```sh
+xcode-select --install
+curl -fsSL https://blood-lang.org/install.sh | sh
+export PATH="$HOME/.blood/bin:$PATH"
+git clone https://github.com/mauro-milella/yarnbard.git
+cd yarnbard
+blood build --dev -o yarnbard
+./yarnbard Worlds
+```
+
+The next time, `./yarnbard Worlds` is enough. To play with other people on the same network, start the app with `./yarnbard Worlds $(ipconfig getifaddr en0)` and open the second link it prints, so that the invitations work on their devices too.
+
+### Windows
+
+The easiest way is [WSL](https://learn.microsoft.com/windows/wsl/install), which runs Linux inside Windows. Open PowerShell as an administrator, write `wsl --install` and restart the computer. Then open Ubuntu from the Start menu, install what the app needs with the command below and follow the steps for Linux.
+
+```sh
+sudo apt update && sudo apt install -y clang curl git iproute2
+```
+
+The link with `localhost` opens in your usual Windows browser. Players on other devices can only connect if you turn on the [mirrored network mode](https://learn.microsoft.com/windows/wsl/networking#mirrored-mode-networking) of WSL, which needs Windows 11.
+
+You can also build a native Windows program, although Blood still considers Windows experimental. Install [Git](https://git-scm.com/download/win), [LLVM](https://github.com/llvm/llvm-project/releases) 16 or newer and the [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with the C++ desktop workload, then open PowerShell and write
+
+```powershell
+Invoke-WebRequest https://raw.githubusercontent.com/anomalyco/blood/v0.0.28/tools/install/install.ps1 -OutFile install.ps1
+powershell -ExecutionPolicy Bypass -File install.ps1 -Version 0.0.28
+```
+
+Close PowerShell and open it again, so that it finds the new `blood` command, then build and start the app.
+
+```powershell
+git clone -c core.autocrlf=false https://github.com/mauro-milella/yarnbard.git
+cd yarnbard
+blood build --dev -o yarnbard.exe
+.\yarnbard.exe Worlds
+```
 
 ## For developers
 
