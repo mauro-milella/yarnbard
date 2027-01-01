@@ -18,6 +18,7 @@ for n, p in NoRedirect.items():
     for full, suf in (('yes', ''), ('no', ' empty')):
         x = command(command='world.new', name=n + suf, from_='preset:' + p, full=full)
         check('new ' + n + suf, x[0] == 200, x[:2])
+start_fight('D', M / 'D')
 check('blank', command(command='world.new', name='B', from_='preset:1-blank', full='no')[0] == 200)
 check('duplicate', command(command='world.new', name='B', from_='preset:1-blank', full='no')[0] != 200)
 check(

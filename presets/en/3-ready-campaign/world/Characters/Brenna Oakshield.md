@@ -11,7 +11,7 @@ constitution: 15
 intelligence: 10
 wisdom: 13
 charisma: 8
-hit_points: 15
+hit_points: 20
 maximum_hp: 20
 armor_class: 18
 speed_in_feet: 25

@@ -71,13 +71,29 @@ Se vuoi che il pulsante compaia solo in certi casi, scrivi una condizione nel ca
 
 ## table | Al tavolo
 
+La pagina è divisa in sezioni, che raggiungi dalla parte alta della pagina o dalla colonna di sinistra. Contengono i personaggi in scena, la griglia condivisa, la pila degli eventi, gli orologi, le immagini con i messaggi e gli inventari. I dadi restano a destra in tutte le sezioni.
+
+Ogni personaggio in scena è una riga che si apre e si chiude con un clic. Dentro trovi le azioni, i valori da modificare e il pulsante per leggere tutta la scheda. La riga di chi ha il turno si apre da sola.
+
 Per far entrare qualcuno in scena scrivi il suo nome e, se è un avversario, scegli quante copie ne vuoi. Il pulsante **Iniziativa** mette tutti in ordine nella barra in alto, e con **Avanti** passi il turno al prossimo.
 
-Gli avversari che finiscono la salute vengono segnati a terra davanti a tutti e il loro turno viene saltato, mentre quello degli eroi rimane perché potrebbero avere ancora qualcosa da tirare. Aprendo "Valori e altri tiri" puoi anche aggiungere una condizione, come avvelenato, e indicare per quanti turni dura.
+Gli avversari che finiscono la salute vengono segnati a terra davanti a tutti e il loro turno viene saltato, mentre quello degli eroi rimane perché potrebbero avere ancora qualcosa da tirare. In "Iniziativa e condizioni" puoi anche aggiungere una condizione, come avvelenato, e indicare per quanti turni dura.
 
 Il vantaggio, lo svantaggio e il bonus valgono soltanto per il tiro successivo, poi tornano normali. L'opzione "Lo vedo solo io" resta invece attiva finché non la togli.
 
 Gli orologi servono a mostrare quanto manca a un avvenimento, come l'arrivo delle guardie, e puoi tenerli nascosti ai giocatori.
+
+## maps | Mostrare qualcosa ai giocatori
+
+In **Immagini e messaggi** puoi mostrare un'immagine o scrivere un messaggio. I giocatori lo trovano nella stessa sezione, e quando sono in un'altra sezione del tavolo una riga in alto li avvisa che c'è qualcosa da guardare. Ci resta finché non premi **Smetti di mostrare**.
+
+In **Griglia condivisa** chi è in scena ha una pedina, che sposti trascinandola. Ogni giocatore può spostare il proprio personaggio. Sotto la griglia puoi mettere una mappa, puoi aggiungere pedine per porte e bauli, e puoi nascondere la griglia mentre la prepari.
+
+## backpack | Inventari
+
+Un inventario è una lista di oggetti con le loro quantità, e può essere di tutto il gruppo o di un solo giocatore. Tutti leggono tutte le liste, mentre ogni giocatore modifica soltanto la propria e quella del gruppo. Tu puoi modificarle tutte.
+
+Se nascondi la lista di un giocatore la vedete solo tu e quel giocatore. Se nascondi una lista del gruppo la vedi solo tu, e questo è utile per un tesoro che nessuno ha ancora trovato. Quando un oggetto ha lo stesso nome di una scheda, con un clic apri la scheda.
 
 ## trials | Generatore casuale
 

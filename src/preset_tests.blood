@@ -33,6 +33,17 @@ fn broken_ones(folder: str) -> Vec<str> needs {
             }
         }
     }
+    // The adventures start with an empty scene, so everybody who can fight is brought in to try the actions.
+    for e in m.all_entities {
+        let role: str = s.types[s.type_key(e.type_key).to_u64()].role.clone()
+        if role.is_empty() { continue }
+        g.scene.push(yarnbard.model.Combatant {
+            id: g.next_id(),
+            path_in_vault: e.path_in_vault.clone(),
+            name: e.name.clone(),
+            is_copy: role == "opponent"
+        })
+    }
     for p in g.scene {
         let e = yarnbard.play.combatant_sheet(m, p)
         for z in s.types[s.type_key(e.type_key).to_u64()].actions {

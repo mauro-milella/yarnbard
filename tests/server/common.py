@@ -43,6 +43,25 @@ def state(folder):
     return x
 
 
+def start_fight(world, folder):
+    """Brings the heroes of the ready adventure and three raiders into the scene, in the second round of a fight."""
+
+    def command(what, **k):
+        code, text = request('POST', '/action', gm, dict(command=what, **k), world=world)[:2]
+        assert code == 200, (what, k, text)
+
+    for name, copies in (('Silvan Moonsilver', 1), ('Brenna Oakshield', 1), ('Ottavia Willow', 1), ('Raider', 3)):
+        command('scene.put', who=name, howmany=copies)
+    scores = {'Silvan': 19, 'Raider 1': 16, 'Brenna': 14, 'Raider 2': 11, 'Ottavia': 9, 'Raider 3': 6}
+    slots = {p['name']: p for p in state(folder)['scene']}
+    for start, score in scores.items():
+        command('scene.init', id=next(p['id'] for n, p in slots.items() if n.startswith(start)), value=score)
+    command('scene.touch', id=next(p['id'] for n, p in slots.items() if n.startswith('Silvan')))
+    command('sheet.delta', slot=slots['Raider 1']['id'], field='hit_points', toward='minus', amount=4)
+    command('clock.new', name="Grukk's reinforcements arrive", sections=4)
+    command('clock.new', name='The door opens', sections=8, hidden='on')
+
+
 results = {'passed': 0, 'failed': 0}
 
 

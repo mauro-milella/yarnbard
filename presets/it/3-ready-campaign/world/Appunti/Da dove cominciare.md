@@ -1,7 +1,7 @@
 ---
 type: "note"
 ---
-Questa avventura dura tre o quattro serate, e comincia a metà di un combattimento perché tutti possano tirare i dadi nei primi dieci minuti. Leggi questa pagina e [[Che cosa c'è sotto la collina]], poi apri il tavolo e gioca.
+Questa avventura dura tre o quattro serate, e può cominciare a metà di un combattimento, così tutti tirano i dadi nei primi dieci minuti. Leggi questa pagina e [[Che cosa c'è sotto la collina]], poi apri il tavolo, fai entrare gli eroi con tre copie del [[Razziatore]] e tira l'iniziativa.
 
 ## Che cosa sanno i giocatori
 I minatori di [[Colleverde]] sono senza lavoro da dieci giorni, perché una banda di razziatori occupa l'ingresso della [[Miniera di Colleverde]]. [[Sindaca Aldina]] offre cento monete d'oro a chi li manderà via.
@@ -13,4 +13,4 @@ I minatori di [[Colleverde]] sono senza lavoro da dieci giorni, perché una band
 4. Nel [[Terzo livello]] qualcuno deve decidere che cosa fare della porta.
 
 ## I due orologi
-Il primo si riempie quando il gruppo perde tempo, e quando è pieno arrivano altri quattro razziatori. Il secondo lo vedi soltanto tu. Riempi uno spicchio ogni notte, e quando è pieno la porta si apre da sola.
+Al tavolo puoi creare due orologi, uno per i rinforzi di Grukk e uno per la porta. Il primo si riempie quando il gruppo perde tempo, e quando è pieno arrivano altri quattro razziatori. Il secondo tienilo nascosto, così lo vedi soltanto tu. Riempi uno spicchio ogni notte, e quando è pieno la porta si apre da sola.

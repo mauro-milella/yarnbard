@@ -2,7 +2,9 @@
 
 The link you received is personal and always takes you back to your sheet, so it is a good idea to save it in your bookmarks.
 
-On the **At the table** page you can see who is in the scene and whose turn it is.
+On the **At the table** page you can see who is in the scene and whose turn it is. The other sections of the page hold the shared grid, where you can drag your character to move it, the event stack, the clocks, the pictures and the messages of the Game Master, and the inventories.
+
+In **Inventories** you can write what you carry, and keep the list of the group up to date together with the others.
 
 ## sheet | Your sheet
 
@@ -12,7 +14,7 @@ If there is a small die next to a name, you can click it to make a roll, and eve
 
 ## swords | Acting
 
-When your character is in the scene it appears first, and a label tells you when it is your turn. That is where you find the buttons for its actions. If the action needs a target, you choose it right after clicking the button.
+When your character is in the scene it appears first, and a label tells you when it is your turn. Its row is already open and holds the buttons for its actions, and you can open and close any row with a click. If the action needs a target, you choose it right after clicking the button.
 
 Advantage, disadvantage and the bonus only count for the next roll, then they go back to normal.
 

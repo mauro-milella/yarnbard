@@ -29,6 +29,8 @@ Collect your own sets of words and combine them by clicking. When the group stop
 - Create sheets for characters, monsters, starships or anything else, with values that work themselves out.
 - Turn your rules into buttons that roll the dice, compare the result and update the target.
 - Follow a fight with the turn order, conditions and clocks.
+- Show the players a picture or a message, or move the characters together on a shared grid with your own map.
+- Share lists of things, such as the inventory of the group and the one of each player, which the players keep up to date.
 - Invite the players with a link, and give each of them a sheet to look after.
 - Undo almost any change if something goes wrong.
 

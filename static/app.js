@@ -159,12 +159,15 @@ function children(old, fresh) {
 async function refresh() {
   clearTimeout(timer);
   const mine = ++refreshCount;
+  let broken = null;
   if (!document.hidden && view.dataset.h) {
     const q = new URLSearchParams(location.search);
     q.set('p', location.pathname);
     q.set('h', fingerprint);
+    let answered = false;
     try {
       const r = await read('/view?' + q);
+      answered = true;
       if (mine !== refreshCount) return;
       if (r.status === 401) {
         location.reload();
@@ -183,14 +186,17 @@ async function refresh() {
         notify(tr('Back online.'));
       }
       waiting = location.pathname === '/' ? 1000 : 2000;
-    } catch {
+    } catch (x) {
       if (mine !== refreshCount) return;
-      if (!offline) notify(tr('The server is not answering. Trying again.'), true);
-      offline = true;
+      // Only a failed request means that the server is silent. A mistake of this script is reported as such.
+      if (answered) broken = x;
+      else if (!offline) notify(tr('The server is not answering. Trying again.'), true);
+      offline = !answered;
       waiting = 3000;
     }
   }
   timer = setTimeout(refresh, waiting);
+  if (broken) reportError(broken);
 }
 
 // Long sections start closed, and this browser remembers the ones that were opened.
@@ -217,9 +223,11 @@ document.addEventListener(
   true
 );
 
-let turnSeen = '',
+let sectionsView = null,
+  turnSeen = '',
   queueView = null;
 let outcomesSeen = [];
+const readyRows = new Map();
 function afterRefresh() {
   restoreOutcomes();
   for (const f of document.querySelectorAll('[data-if]')) {
@@ -238,6 +246,19 @@ function afterRefresh() {
       views.add(d);
       if (opened.has(d.dataset.fold)) d.open = true;
     }
+  // A character opens when its turn comes and closes when it ends. In between, it stays as the reader left it.
+  for (const d of view.querySelectorAll('.unfold')) {
+    const before = readyRows.get(d.id) || '';
+    if (before !== d.dataset.ready) d.open = !!d.dataset.ready;
+    readyRows.set(d.id, d.dataset.ready);
+  }
+  // On a phone the sections of the table scroll sideways, and the open one must be in view.
+  const sections = view.querySelector('.table-tabs');
+  if (sections && sections !== sectionsView) {
+    const f = sections.querySelector('.here');
+    sections.scrollLeft = f.offsetLeft - sections.offsetLeft - 40;
+    sectionsView = sections;
+  }
   // In the turn strip, whoever acts now is always in view.
   const queue = view.querySelector('.turns ol'),
     now = queue?.querySelector('li.now');
@@ -1073,9 +1094,98 @@ async function uploadImage(c) {
     'application/octet-stream'
   );
   c.value = '';
-  if (r.ok) refresh();
-  else notify(await r.text(), true);
+  if (!r.ok) notify(await r.text(), true);
+  else if (c.dataset.then) {
+    // The picture belongs to no sheet, and a command says what to do with it.
+    const data = new URLSearchParams(c.dataset.then);
+    data.set('image', await r.text());
+    await command(data);
+  } else refresh();
 }
+
+// ---------- shared grid ----------
+// A piece moves by dragging it, by clicking it and then a square, or with the arrow keys.
+let held = null,
+  picked = '';
+const gridNow = () => document.getElementById('grid');
+function squareAt(e) {
+  const g = gridNow(),
+    p = new DOMPoint(e.clientX, e.clientY).matrixTransform(g.getScreenCTM().inverse()),
+    within = (n, most) => Math.max(0, Math.min(most - 1, Math.floor(n / 10)));
+  return [within(p.x, +g.dataset.columns), within(p.y, +g.dataset.rows)];
+}
+const placeAt = (n, [x, y]) => n.setAttribute('transform', `translate(${x * 10 + 5} ${y * 10 + 5})`);
+function aim(square) {
+  const t = gridNow()?.querySelector('.grid-target');
+  if (!t) return;
+  t.setAttribute('visibility', square ? 'visible' : 'hidden');
+  if (square) {
+    t.setAttribute('x', square[0] * 10);
+    t.setAttribute('y', square[1] * 10);
+  }
+}
+function pick(id) {
+  picked = id;
+  for (const n of document.querySelectorAll('.piece')) n.classList.toggle('picked', n.dataset.piece === id);
+}
+async function movePiece(n, [x, y]) {
+  if (+n.dataset.x === x && +n.dataset.y === y) return;
+  placeAt(n, [x, y]);
+  const data = new URLSearchParams({ command: 'board.move', id: n.dataset.piece, x, y, alive: 1 });
+  if (!(await command(data))) placeAt(n, [+n.dataset.x, +n.dataset.y]);
+}
+document.addEventListener('pointerdown', (e) => {
+  const n = e.target.closest?.('.piece.movable');
+  if (!n || e.button || held) return;
+  held = { n, pointer: e.pointerId, x: e.clientX, y: e.clientY, square: null };
+  // While a piece is in the hand, the refresh leaves the grid alone.
+  gridNow().dataset.still = '1';
+});
+document.addEventListener('pointermove', (e) => {
+  if (!held || e.pointerId !== held.pointer) return;
+  if (!held.square && Math.hypot(e.clientX - held.x, e.clientY - held.y) < 5) return;
+  held.square = squareAt(e);
+  held.n.classList.add('held');
+  placeAt(held.n, held.square);
+  aim(held.square);
+});
+function release(e, drop) {
+  if (!held || e.pointerId !== held.pointer) return;
+  const { n, square } = held;
+  held = null;
+  aim(null);
+  n.classList.remove('held');
+  delete gridNow()?.dataset.still;
+  if (square && drop) {
+    pick('');
+    movePiece(n, square);
+  } else if (square) placeAt(n, [+n.dataset.x, +n.dataset.y]);
+  else if (drop) {
+    pick(picked === n.dataset.piece ? '' : n.dataset.piece);
+    justPicked = true;
+  }
+}
+let justPicked = false;
+document.addEventListener('pointerup', (e) => release(e, true));
+document.addEventListener('pointercancel', (e) => release(e, false));
+document.addEventListener('click', (e) => {
+  const first = justPicked;
+  justPicked = false;
+  if (first || !picked || !e.target.closest?.('#grid')) return;
+  const n = document.getElementById('piece-' + picked);
+  pick('');
+  if (n) movePiece(n, squareAt(e));
+});
+document.addEventListener('keydown', (e) => {
+  const n = e.target.closest?.('.piece.movable'),
+    step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+  if (!n || !step) return;
+  e.preventDefault();
+  const g = gridNow(),
+    x = +n.dataset.x + step[0],
+    y = +n.dataset.y + step[1];
+  if (x >= 0 && y >= 0 && x < +g.dataset.columns && y < +g.dataset.rows) movePiece(n, [x, y]);
+});
 
 // ---------- editor ----------
 const editor = document.getElementById('editor');
@@ -1468,7 +1578,13 @@ document.addEventListener('input', (e) => {
 // ---------- sheets of the combatants ----------
 function openSheet(id) {
   const n = document.getElementById(id);
-  if (!n) return;
+  if (!n) {
+    // The turns are also above the grid, where the characters are one page away.
+    if (location.pathname === '/') location.href = '/#' + id;
+    return;
+  }
+  const row = n.querySelector('.unfold');
+  if (row) row.open = true;
   n.scrollIntoView({ block: 'start', behavior: 'smooth' });
 }
 
@@ -1649,14 +1765,14 @@ async function roll(b) {
 
 // The last roll is shown large, with rolling dice, in everyone's browser.
 const tumble = document.getElementById('tumble');
-let lastRow = document.getElementById('log') ? +(view.querySelector('[data-row]')?.dataset.row || 0) : null,
+const logHere = () => document.querySelector('#log, #log-empty');
+let lastRow = logHere() ? +(view.querySelector('[data-row]')?.dataset.row || 0) : null,
   hideTimer = 0,
   diceTimer = 0;
 function showLatestRoll() {
   // If the log was not on the page when it opened, the rolls it holds when it appears are already old.
   if (lastRow === null) {
-    if (document.getElementById('log'))
-      lastRow = Math.max(0, ...[...view.querySelectorAll('[data-row]')].map((r) => +r.dataset.row));
+    if (logHere()) lastRow = Math.max(0, ...[...view.querySelectorAll('[data-row]')].map((r) => +r.dataset.row));
     return;
   }
   const rows = [...view.querySelectorAll('[data-row]')].filter((r) => +r.dataset.row > lastRow);
@@ -1716,7 +1832,7 @@ function showLatestRoll() {
       });
     }, 60);
   }
-  still = setTimeout(() => {
+  hideTimer = setTimeout(() => {
     clearInterval(diceTimer);
     tumble.hidden = true;
   }, 3200 + following.length * 900);
@@ -2055,3 +2171,6 @@ async function exportTracery() {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
+
+// A turn clicked in another section of the table arrives here with the character to open.
+if (location.hash.startsWith('#slot-')) openSheet(location.hash.slice(1));

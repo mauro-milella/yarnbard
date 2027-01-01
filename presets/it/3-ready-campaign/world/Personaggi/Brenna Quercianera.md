@@ -11,7 +11,7 @@ costituzione: 15
 intelligenza: 10
 saggezza: 13
 carisma: 8
-punti_ferita: 15
+punti_ferita: 20
 pf_massimi: 20
 classe_armatura: 18
 velocita_in_metri: 7.5

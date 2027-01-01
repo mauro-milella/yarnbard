@@ -6,11 +6,11 @@ This file is for people who want to run Yarnbard in a particular way, look insid
 
 Yarnbard is written in Blood and needs version 0.0.28 of its compiler, installed in `~/.blood`. `./start.sh` is made for Linux, and it uses `ss` and `ip` from the iproute2 package. It compiles the app when a source file is newer than the program, then starts it.
 
-| To change | Write |
-|---|---|
-| The folder of the worlds, which is `Worlds` unless you say otherwise | `./start.sh /path/to/worlds` |
-| The port, which is 8100 | `YARNBARD_PORT=8101 ./start.sh` |
-| The language of the terminal and of new browsers | `YARNBARD_LANGUAGE=it ./start.sh` |
+| To change                                                            | Write                             |
+| -------------------------------------------------------------------- | --------------------------------- |
+| The folder of the worlds, which is `Worlds` unless you say otherwise | `./start.sh /path/to/worlds`      |
+| The port, which is 8100                                              | `YARNBARD_PORT=8101 ./start.sh`   |
+| The language of the terminal and of new browsers                     | `YARNBARD_LANGUAGE=it ./start.sh` |
 
 ## Addresses and network
 
@@ -22,33 +22,37 @@ If a player cannot connect, check that the firewall lets the port through and th
 
 ## Project layout
 
-| Folder | Contents |
-|---|---|
-| `src` | The server and the pages, in Blood, with the unit tests next to them |
-| `static` | The script of the pages, the guided tour, the style, the drawings and the fonts |
+| Folder    | Contents                                                                                   |
+| --------- | ------------------------------------------------------------------------------------------ |
+| `src`     | The server and the pages, in Blood, with the unit tests next to them                       |
+| `static`  | The script of the pages, the guided tour, the style, the drawings and the fonts            |
 | `locales` | The guides for the Game Master and for the players, and the Italian texts of the interface |
-| `presets` | The systems to start from, one folder for each language |
-| `tests` | The checks that need a running server or a browser |
+| `presets` | The systems to start from, one folder for each language                                    |
+| `tests`   | The checks that need a running server or a browser                                         |
 
 Yarnbard is a single web server. It draws every page as HTML, and a small script in the browser keeps the page up to date. The front end has no build step and no dependencies.
 
 ## Modules
 
-| File | Contents |
-|---|---|
-| `src/model.blood` | Data types, the small helpers that read forms, and `Rejected`, the error shown to the user |
-| `src/language.blood` | Translation of the interface |
-| `src/formulas.blood` | Parser and evaluator for formulas and dice |
-| `src/notes.blood` | Reading and writing Markdown sheets, front matter, secrets, links and permissions |
-| `src/play.blood` | `Change`, which is a command in progress, then rolls, actions and the scene |
-| `src/generator.blood` | The random generator, which expands `{Set}`, dice and made-up words |
-| `src/commands.blood` | Every other command. `run_command` is the entry point |
-| `src/widgets.blood` | Small pieces of HTML such as dropdowns, switches and boxes |
-| `src/pages.blood` | The pages used while playing, and the right column |
-| `src/builder.blood` | "Build", "My worlds", "Players and world", "Options" and the guide |
-| `src/web.blood` | Server, access, worlds in memory, saving, undo and file upload |
-| `static/app.js` | Page refresh, forms, saving of fields, dropdowns and the note editor |
-| `static/tour.js` | The guided tour, whose steps are in `CHAPTERS` |
+| File                        | Contents                                                                                   |
+| --------------------------- | ------------------------------------------------------------------------------------------ |
+| `src/model.blood`           | Data types, the small helpers that read forms, and `Rejected`, the error shown to the user |
+| `src/language.blood`        | Translation of the interface                                                               |
+| `src/formulas.blood`        | Parser and evaluator for formulas and dice                                                 |
+| `src/notes.blood`           | Reading and writing Markdown sheets, front matter, secrets, links and permissions          |
+| `src/play.blood`            | `Change`, which is a command in progress, then rolls, actions and the scene                |
+| `src/board.blood`           | The commands for the picture, the message and the shared grid                              |
+| `src/inventory.blood`       | The commands for the inventories, and who can read and change them                         |
+| `src/generator.blood`       | The random generator, which expands `{Set}`, dice and made-up words                        |
+| `src/commands.blood`        | Every other command. `run_command` is the entry point                                      |
+| `src/widgets.blood`         | Small pieces of HTML such as dropdowns, switches and boxes                                 |
+| `src/pages.blood`           | The pages used while playing, and the right column                                         |
+| `src/shared_table.blood`    | The sections of the table, and what the Game Master shows to the players                   |
+| `src/inventory_views.blood` | The section with the inventories                                                           |
+| `src/builder.blood`         | "Build", "My worlds", "Players and world", "Options" and the guide                         |
+| `src/web.blood`             | Server, access, worlds in memory, saving, undo and file upload                             |
+| `static/app.js`             | Page refresh, forms, saving of fields, dropdowns and the note editor                       |
+| `static/tour.js`            | The guided tour, whose steps are in `CHAPTERS`                                             |
 
 The files `widgets`, `pages` and `builder` share the namespace `yarnbard.views`. Every other file has a namespace of its own.
 
@@ -74,14 +78,16 @@ The notes are read again from disk for every page, so changes made in Obsidian s
 
 The answer is empty, or it holds the address to open next.
 
-| Family | What it changes |
-|---|---|
-| `system` `type` `field` `section` `action` `function` `band` `set` | The game system |
-| `sheet` | Sheets, secrets, copies and trash |
-| `scene` | Who is in the scene, initiative and turns |
-| `roll` | Rolls and actions |
-| `clock` `player` `log` | Clocks, players and the log |
-| `draw` `generate` | Results of the random generator |
+| Family                                                             | What it changes                                                  |
+| ------------------------------------------------------------------ | ---------------------------------------------------------------- |
+| `system` `type` `field` `section` `action` `function` `band` `set` | The game system                                                  |
+| `sheet`                                                            | Sheets, secrets, copies and trash                                |
+| `scene`                                                            | Who is in the scene, initiative and turns                        |
+| `show` `board`                                                     | The picture, the message and the shared grid that everybody sees |
+| `inventory`                                                        | The lists of things of the group and of the players              |
+| `roll`                                                             | Rolls and actions                                                |
+| `clock` `player` `log`                                             | Clocks, players and the log                                      |
+| `draw` `generate`                                                  | Results of the random generator                                  |
 
 Commands that start with `world.` are handled in `web.blood`, because they act on whole worlds.
 
@@ -114,22 +120,22 @@ A block that starts with `> [!secret]` belongs to the Game Master, and `> [!secr
 
 `sh tests/run_all.sh` compiles and runs everything in a few minutes, each check on its own server. It needs Python 3.11, Node 22 and Chromium. The folder in `T` receives the logs.
 
-| Check | What it covers |
-|---|---|
-| `src/*_tests.blood` | Formulas, notes, translation and the ready-made systems, with `blood test` |
-| `tests/server/worlds.py` | The life of a world, permissions and secrets over HTTP |
-| `tests/server/actions.py` | Every action of the ready campaign and of the 5E field groups on every target, in both languages |
-| `tests/server/generator.py` | The random generator, and no names taken from published manuals |
-| `tests/server/languages.py` | Every text has a translation, and no page mixes the two languages |
-| `tests/server/startup.py` | First start, choice of the world and restart |
-| `tests/server/regressions.py` | One check for each server defect found so far |
-| `tests/browser/pages.mjs` | Every page and the main gestures |
-| `tests/browser/editing.mjs`, `notices.mjs` | One check for each browser defect found so far |
-| `tests/browser/editing_conflicts.mjs` | Two people, two tabs or a slow network changing the same thing |
-| `tests/browser/generator.mjs` | The generator page, with Tracery files |
-| `tests/browser/tour.mjs`, `tour_next.mjs` | The guided tour with the mouse and with "Next". `DISASTERS=1` deletes and renames what the tour needs while it runs |
-| `tests/browser/words.mjs` | Words broken in half and columns too narrow, at twelve widths |
-| `tests/browser/spacing.mjs`, `overflow.mjs` | Text that leaves its box and misaligned buttons, to run by hand |
+| Check                                       | What it covers                                                                                                      |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `src/*_tests.blood`                         | Formulas, notes, translation and the ready-made systems, with `blood test`                                          |
+| `tests/server/worlds.py`                    | The life of a world, permissions and secrets over HTTP                                                              |
+| `tests/server/actions.py`                   | Every action of the ready campaign and of the 5E field groups on every target, in both languages                    |
+| `tests/server/generator.py`                 | The random generator, and no names taken from published manuals                                                     |
+| `tests/server/languages.py`                 | Every text has a translation, and no page mixes the two languages                                                   |
+| `tests/server/startup.py`                   | First start, choice of the world and restart                                                                        |
+| `tests/server/regressions.py`               | One check for each server defect found so far                                                                       |
+| `tests/browser/pages.mjs`                   | Every page and the main gestures                                                                                    |
+| `tests/browser/editing.mjs`, `notices.mjs`  | One check for each browser defect found so far                                                                      |
+| `tests/browser/editing_conflicts.mjs`       | Two people, two tabs or a slow network changing the same thing                                                      |
+| `tests/browser/generator.mjs`               | The generator page, with Tracery files                                                                              |
+| `tests/browser/tour.mjs`, `tour_next.mjs`   | The guided tour with the mouse and with "Next". `DISASTERS=1` deletes and renames what the tour needs while it runs |
+| `tests/browser/words.mjs`                   | Words broken in half and columns too narrow, at twelve widths                                                       |
+| `tests/browser/spacing.mjs`, `overflow.mjs` | Text that leaves its box and misaligned buttons, to run by hand                                                     |
 
 ## Contributing
 

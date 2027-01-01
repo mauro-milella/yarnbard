@@ -2,7 +2,9 @@
 
 Il link che hai ricevuto è personale e ti riporta sempre alla tua scheda, quindi ti conviene salvarlo tra i preferiti.
 
-Nella pagina **Al tavolo** vedi chi è in scena e di chi è il turno.
+Nella pagina **Al tavolo** vedi chi è in scena e di chi è il turno. Le altre sezioni della pagina contengono la griglia condivisa, dove puoi trascinare il tuo personaggio per spostarlo, la pila degli eventi, gli orologi, le immagini e i messaggi del Game Master e gli inventari.
+
+In **Inventari** puoi scrivere quello che porti con te, e tenere aggiornata la lista del gruppo insieme agli altri.
 
 ## sheet | La tua scheda
 
@@ -12,7 +14,7 @@ Se accanto a un nome c'è un piccolo dado, puoi toccarlo per fare un tiro, e il 
 
 ## swords | Agire
 
-Quando il tuo personaggio è in scena compare per primo, e un'etichetta ti avvisa quando tocca a te. Lì trovi i pulsanti delle sue azioni. Se l'azione ha bisogno di un bersaglio, lo scegli subito dopo aver toccato il pulsante.
+Quando il tuo personaggio è in scena compare per primo, e un'etichetta ti avvisa quando tocca a te. La sua riga è già aperta e contiene i pulsanti delle sue azioni, e puoi aprire e chiudere ogni riga con un clic. Se l'azione ha bisogno di un bersaglio, lo scegli subito dopo aver toccato il pulsante.
 
 Il vantaggio, lo svantaggio e il bonus valgono soltanto per il tiro successivo, poi tornano normali.
 

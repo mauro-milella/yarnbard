@@ -1,0 +1,296 @@
+/// What everybody sees in the scene besides the characters: the picture, the message and the shared grid, with the tools
+/// the Game Master uses to choose them. Here are the sections of the table too.
+namespace yarnbard.views
+
+/// The side of a square of the grid, in the units of its drawing.
+const SQUARE: i64 = 10
+
+/// The picture or the message being shown, or nothing.
+fn shown(p: Page) -> html.Html {
+    let s = p.g.shown.clone()
+    if s.kind.is_empty() { return html"" }
+    let inner = if s.kind == "image" {
+        html"<img class='shown-picture' src='/file/${urlenc(s.image)}' alt='${s.title}'>"
+    } else {
+        html"<div class='prose'>${markdown(yarnbard.notes.linkify(s.text, p.notes))}</div>"
+    }
+    html"<section class='shown purple' id='shown'>${only_if(!s.title.is_empty(), html"<h2>${s.title}</h2>")}$inner${
+            only_if(
+                p.who.gm(),
+                html"<div class='row'>${action("command=show.clear", "⸢Stop showing⸣", "small")}<span class='muted'>⸢The players are looking at this now.⸣</span></div>"
+            )
+        }</section>"
+}
+
+/// What is written inside a piece: the initials or, for a copy, the first letter and its number.
+fn piece_letters(name: str) -> str {
+    let words: Vec<str> = name.trim().split(" ")
+    let last: str = words[words.len() - 1].clone()
+    if words.len() > 1 && (std.num.parse_i64(last) ?? -1) >= 0 { "${first_letter(words[0])}$last" }
+    else if words.len() > 1 { "${first_letter(words[0])}${first_letter(last)}" }
+    else { first_letter(last) }
+}
+
+fn first_letter(name: str) -> str {
+    if name.is_empty() { return "" }
+    let first: str = name[0..name.floor_char_boundary(if name.len() < 4 { name.len() } else { 4 })].clone()
+    for n in 1..first.len() + 1 {
+        if first.floor_char_boundary(n) == n { first = first[0..n].clone(); break }
+    }
+    first
+}
+
+fn short_name(name: str) -> str { if name.len() > 16 { "${name[0..name.floor_char_boundary(15)].trim()}…" } else { name.clone() } }
+
+/// One piece. The browser lets people drag the ones with the class `movable`.
+fn grid_piece(b: yarnbard.model.Board, id: i64, name: str, x: i64, y: i64, css_class: str, image: str, movable: bool) -> str {
+    let inner: str = if image.is_empty() {
+        "<text class='letters' y='1.3' text-anchor='middle'>${escaped(piece_letters(name))}</text>"
+    } else {
+        "<image href='/file/${escaped(urlenc(image))}' x='-3.6' y='-3.6' width='7.2' height='7.2' clip-path='url(#round-piece)' preserveAspectRatio='xMidYMid slice'></image>"
+    }
+    let hold: str = if movable { " role='button' tabindex='0'" } else { " role='img'" }
+    // Near a side of the grid the name grows towards the middle, and in the last row it goes above the piece.
+    let side: str = if x < 2 { "start" } else if x >= b.columns - 2 { "end" } else { "middle" }
+    let from: str = if x < 2 { "-4" } else if x >= b.columns - 2 { "4" } else { "0" }
+    let height: str = if y >= b.rows - 1 { "-5" } else { "7.4" }
+    "<g id='piece-$id' class='piece ${escaped(css_class)}${if movable { " movable" } else { "" }}' data-piece='$id' data-x='$x' data-y='$y'$hold aria-label='${escaped(name)}' transform='translate(${x * SQUARE + SQUARE / 2} ${y * SQUARE + SQUARE / 2})'><title>${escaped(name)}</title><circle r='3.9'></circle>$inner<text class='piece-name' x='$from' y='$height' text-anchor='$side'>${escaped(short_name(name))}</text></g>"
+}
+
+/// The shared grid. Players do not receive it while it is hidden, and never receive the pieces kept hidden.
+fn grid(p: Page) -> html.Html {
+    let b = p.g.board.clone()
+    let gm: bool = p.who.gm()
+    if !b.is_open || (!gm && !b.visible) { return html"" }
+    let w: i64 = b.columns * SQUARE
+    let h: i64 = b.rows * SQUARE
+    let lines: str = ""
+    for x in 1..b.columns { lines.push("M${x * SQUARE} 0V$h") }
+    for y in 1..b.rows { lines.push("M0 ${y * SQUARE}H$w") }
+    let s: str = "<svg class='grid' id='grid' viewBox='0 0 $w $h' data-columns='${b.columns}' data-rows='${b.rows}' role='group' aria-label='⸢Shared grid⸣'><defs><clipPath id='round-piece'><circle r='3.6'></circle></clipPath></defs>"
+    if !b.image.is_empty() {
+        s.push("<image id='grid-picture' href='/file/${escaped(urlenc(b.image))}' width='$w' height='$h' preserveAspectRatio='xMidYMid slice'></image>")
+    }
+    s.push("<path class='grid-lines${if b.image.is_empty() { "" } else { " on-picture" }}' d='$lines'></path><rect class='grid-target' width='$SQUARE' height='$SQUARE' visibility='hidden'></rect>")
+    for m in b.markers {
+        if !gm && m.hidden { continue }
+        s.push(grid_piece(b, m.id, m.name, m.x, m.y, "marker ochre${if m.hidden { " secret" } else { "" }}", "", gm))
+    }
+    let any: bool = gm
+    for i in 0..p.g.scene.len() {
+        let x = p.g.scene[i].clone()
+        let base = p.m.find(x.path_in_vault) ?? yarnbard.model.Entity {}
+        let t = type_of(p, base)
+        let moves: bool = yarnbard.board.may_move(x, p.who)
+        if moves { any = true }
+        let state: str = "${t.color}${if p.g.round > 0 && p.g.turn == i.to_i64() { " now" } else { "" }}${
+            if yarnbard.play.is_down(p.m, yarnbard.play.combatant_sheet(p.m, x)) { " down" } else { "" }
+        }"
+        let face: str = if yarnbard.notes.can_read(base, p.who) { base.image.clone() } else { "" }
+        s.push(grid_piece(b, x.id, x.name, x.x, x.y, state, face, moves))
+    }
+    s.push("</svg>")
+    let help: str = if gm {
+        if b.visible { "⸢Drag a piece to move it. Everybody sees the grid, and each player can move their own character.⸣" } else { "⸢Only you can see the grid for now, so you can prepare it calmly.⸣" }
+    } else { "⸢Drag your character to move it.⸣" }
+    html"<section class='shared-grid' id='shared-grid'><div class='grid-view'>${html.Html.raw_trusted(s)}</div>${only_if(any, html"<p class='muted'>$help</p>")}</section>"
+}
+
+/// The pictures of the world as buttons. `payload` is the command that receives the chosen one.
+fn picture_choice(p: Page, payload: str, chosen: str, more: html.Html) -> html.Html {
+    let r: Vec<html.Html> = []
+    for file in p.images {
+        let owner: str = ""
+        let title: str = ""
+        for e in p.notes { if e.image == file && owner.is_empty() { owner = e.name.clone(); if e.visible { title = e.name.clone() } } }
+        // The name of a hidden sheet must not reach the players as the title of its picture.
+        r.push(html"<button type='button' class='thumb${if file == chosen { " here" } else { "" }}' data-command='$payload&image=${urlenc(file)}&title=${urlenc(title)}' title='$owner'
+            aria-label='${if owner.is_empty() { "⸢Picture⸣" } else { owner }}'><img src='/file/${urlenc(file)}' alt='' loading='lazy'></button>")
+    }
+    html"${only_if(r.len() > 0, html"<div class='thumbs'>$r</div>")}<div class='row'><label class='button'>⸢Upload a picture⸣<input type='file'
+            accept='image/png,image/jpeg,image/webp' data-upload='table' data-then='$payload'></label>$more</div>"
+}
+
+/// The sections of the table, each with the value it has in the address.
+fn table_sections() -> Vec<(str, str)> {
+    [
+        ("", "⸢In the scene⸣"),
+        ("grid", "⸢Shared grid⸣"),
+        ("log", "⸢Event stack⸣"),
+        ("clocks", "⸢Clocks⸣"),
+        ("pictures", "⸢Pictures and messages⸣"),
+        ("inventory", "⸢Inventories⸣"),
+    ]
+}
+
+/// The section being read, or an empty string for the characters in the scene.
+fn table_section(p: Page) -> str {
+    let asked: str = p.q_("s")
+    for v in table_sections() { if v.0 == asked { return asked } }
+    ""
+}
+
+/// True when the Game Master is showing something in this section right now.
+fn is_live(p: Page, section: str) -> bool {
+    (section == "grid" && p.g.board.is_open && p.g.board.visible) || (section == "pictures" && !p.g.shown.kind.is_empty())
+}
+
+fn section_links(p: Page) -> Vec<html.Html> {
+    let here: str = table_section(p)
+    let r: Vec<html.Html> = []
+    for v in table_sections() {
+        let link: str = if v.0.is_empty() { "/" } else { "/?s=${v.0}" }
+        let live = only_if(is_live(p, v.0), html"<i class='live' title='⸢Everybody can see something here⸣'></i>")
+        r.push(if v.0 == here {
+            html"<a href='$link' class='here' aria-current='page'>${v.1}$live</a>"
+        } else {
+            html"<a href='$link'>${v.1}$live</a>"
+        })
+    }
+    r
+}
+
+/// The sections above the page.
+fn table_tabs(p: Page) -> html.Html { html"<div class='tabs table-tabs'>${section_links(p)}</div>" }
+
+/// The same sections in the left column, under the name of the table.
+fn table_menu(p: Page) -> html.Html { html"<div class='submenu'>${section_links(p)}</div>" }
+
+/// In the other sections, a line says that there is a picture or a message to look at.
+fn now_showing(p: Page) -> html.Html {
+    let s = p.g.shown.clone()
+    if s.kind.is_empty() { return html"" }
+    let what: str = if s.kind == "image" { "⸢The Game Master is showing a picture⸣" } else { "⸢The Game Master has written a message⸣" }
+    html"<a class='now-showing' href='/?s=pictures'>${
+            if s.kind == "image" { html"<img src='/file/${urlenc(s.image)}' alt=''>" } else { icon_svg("quill") }
+        }<span><b>$what</b>${only_if(!s.title.is_empty(), html"<small>${s.title}</small>")}</span></a>"
+}
+
+/// The dice and the latest events, which stay beside every section. The whole stack has a section of its own.
+fn table_story(p: Page) -> html.Html {
+    html"<section id='story'>${
+            only_if(table_section(p) != "log", html"<h2>⸢Event stack⸣</h2>")
+        }${last_change(p)}${
+            only_if(
+                table_section(p) != "log",
+                html"${roll_log(p, 6)}${only_if(p.g.roll_log.len() > 6, html"<p><a href='/?s=log'>⸢Read all the events⸣</a></p>")}"
+            )
+        }</section>"
+}
+
+fn clocks_panel(p: Page) -> html.Html {
+    let clocks: Vec<html.Html> = []
+    for o in p.g.clocks {
+        if p.who.gm() || o.visible {
+            clocks.push(html"<li class='${if o.visible { "" } else { "secret" }}'>${clock_card(o)}<div><b>${o.name}</b>${
+                    only_if(
+                        p.who.gm(),
+                        html"<div
+                            class='row'>${action("command=clock.shift&id=${o.id}&delta=-1", "−", "step", "⸢Remove a segment⸣")}${action("command=clock.shift&id=${o.id}&delta=1", "+", "step", "⸢Fill a segment⸣")}</div><div
+                            class='row'>${
+                                action(
+                                    "command=clock.visible&id=${o.id}",
+                                    if o.visible { "⸢Hide⸣" } else { "⸢Show⸣" },
+                                    "small"
+                                )
+                            }${action("command=clock.remove&id=${o.id}", "⸢Delete⸣", "small")}</div>"
+                    )
+                }</div></li>")
+        }
+    }
+    only_if(clocks.len() > 0, html"<ul class='clocks'>$clocks</ul>")
+}
+
+fn clocks_section(p: Page) -> html.Html {
+    let any: bool = false
+    for o in p.g.clocks { if p.who.gm() || o.visible { any = true } }
+    html"${clocks_panel(p)}${
+            only_if(!any, html"<p class='muted'>⸢There are no clocks for now. A clock shows how close an event is, one segment at a time.⸣</p>")
+        }${
+            only_if(
+                p.who.gm(),
+                tool(
+                    "clock",
+                    "clock",
+                    "⸢New clock⸣",
+                    html"<form data-form='command=clock.new'><label class='field'><span>⸢What it counts⸣</span><input name='name' required
+                        placeholder='⸢The guards arrive⸣'></label><div class='row'><label class='field n'><span>⸢Segments⸣</span><input type='number' name='sections' value='6' min='2'
+                        max='12'></label><label class='tick'><input type='checkbox' name='hidden'> ⸢Hidden⸣</label><button>⸢Add⸣</button></div></form>"
+                )
+            )
+        }"
+}
+
+fn pictures_section(p: Page) -> html.Html {
+    let now: str = if p.g.shown.kind == "image" { p.g.shown.image.clone() } else { "" }
+    html"${shown(p)}${
+            only_if(
+                p.g.shown.kind.is_empty(),
+                html"<p class='muted'>${
+                        if p.who.gm() {
+                            "⸢You are not showing anything for now. What you choose here appears right away on the screens of the players.⸣"
+                        } else {
+                            "⸢The Game Master is not showing anything for now.⸣"
+                        }
+                    }</p>"
+            )
+        }${
+            only_if(
+                p.who.gm(),
+                html"${tool("picture", "world", "⸢Show a picture⸣", picture_choice(p, "command=show.image", now, html""))}${
+                        tool(
+                            "message",
+                            "quill",
+                            "⸢Write a message⸣",
+                            html"<form data-form='command=show.text'><label class='field'><span>⸢Title⸣</span><input name='title' autocomplete='off' maxlength='120' placeholder='⸢A letter with a broken seal⸣'></label><label
+                                class='field'><span>⸢What the players will read⸣</span><textarea name='text' rows='5' required maxlength='5000'></textarea></label><button class='strong'>⸢Show to the players⸣</button></form>"
+                        )
+                    }"
+            )
+        }"
+}
+
+fn grid_section(p: Page) -> html.Html {
+    let b = p.g.board.clone()
+    let gm: bool = p.who.gm()
+    if !b.is_open || (!gm && !b.visible) {
+        if !gm { return html"<p class='muted'>⸢The Game Master has not opened a grid yet.⸣</p>" }
+        return html"<p>⸢Everybody in the scene gets a piece on a grid that you and the players see together. You can put a map under it.⸣</p>${action("command=board.open", "⸢Open the grid⸣", "strong")}"
+    }
+    if !gm { return grid(p) }
+    let pieces: Vec<html.Html> = []
+    for m in b.markers {
+        pieces.push(html"<li id='marker-${m.id}'><b>${m.name}</b>${
+                action("command=board.reveal&id=${m.id}", if m.hidden { "⸢Show⸣" } else { "⸢Hide⸣" }, "small")
+            }${action("command=board.remove&id=${m.id}", "⸢Delete⸣", "small")}</li>")
+    }
+    html"${grid(p)}<div class='row grid-commands'>${
+            action("command=board.visible", if b.visible { "⸢Hide from the players⸣" } else { "⸢Show to the players⸣" })
+        }${action("command=board.close", "⸢Put the grid away⸣")}</div>${
+            tool(
+                "background",
+                "maps",
+                "⸢Background and size⸣",
+                html"${picture_choice(p, "command=board.image", b.image, only_if(!b.image.is_empty(), action("command=board.image", "⸢Remove the background⸣")))}<form
+                    class='row' data-form='command=board.size'><label class='field n'><span>⸢Columns⸣</span><input type='number'
+                    name='columns' min='4' max='40' value='${b.columns}'></label><label class='field n'><span>⸢Rows⸣</span><input type='number'
+                    name='rows' min='4' max='40' value='${b.rows}'></label><button>⸢Change the size⸣</button></form>"
+            )
+        }${
+            tool(
+                "markers",
+                "backpack",
+                "⸢Other pieces⸣",
+                html"<p class='muted'>⸢Whoever is in the scene already has a piece. Here you can add a door, a chest or anything else.⸣</p><form
+                    class='row' data-form='command=board.marker'><label class='field'><span>⸢Name⸣</span><input name='name' required autocomplete='off'
+                    placeholder='⸢Chest⸣'></label><label class='tick'><input type='checkbox' name='hidden'> ⸢Hidden⸣</label><button>⸢Add⸣</button></form>${
+                    only_if(pieces.len() > 0, html"<ul class='simple markers'>$pieces</ul>")
+                }"
+            )
+        }"
+}
+
+/// A tool of the section, closed until somebody needs it.
+fn tool(id: str, icon: str, title: str, inner: html.Html) -> html.Html {
+    html"<details class='tool' id='tool-$id'><summary>${icon_svg(icon)}<span>$title</span></summary><div class='tool-inside'>$inner</div></details>"
+}

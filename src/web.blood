@@ -840,6 +840,7 @@ fn compose(
     if who.gm() {
         let (recent, after) = recent_of(state, name)
         p.recent = recent; p.after = after
+        if path_in_vault == "/" { p.images = yarnbard.notes.images(vault_path(root, name)) }
         if path_in_vault == "/worlds" || path_in_vault == "/guide" { p.worlds = world_folders(root) }
         if path_in_vault == "/worlds" { p.suggestions = suggestions(p.worlds, lang) }
     }
@@ -853,7 +854,8 @@ fn compose(
     p
 }
 
-/// An image is served if it belongs to a sheet this person can read, or if it is the portrait of someone in the scene.
+/// An image is served if it belongs to a sheet this person can read, if it is the portrait of someone in the scene or if
+/// the Game Master is showing it.
 fn sees_image(
     state: std.sync.Shared<std.sync.Mutex<ServerState>>,
     root: str,
@@ -864,6 +866,8 @@ fn sees_image(
     std.sys.Fs
 } {
     let .Some(now) = current_world(state, name) else { return false }
+    if now.g.shown.kind == "image" && now.g.shown.image == file { return true }
+    if now.g.board.is_open && now.g.board.visible && now.g.board.image == file { return true }
     let all_entities = yarnbard.notes.all_entities(vault_path(root, name), now.s)
     for e in all_entities {
         if e.image == file { for x in now.g.scene { if x.path_in_vault == e.path_in_vault { return true } } }

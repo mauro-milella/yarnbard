@@ -189,6 +189,12 @@ for language, suffix in (('en', ' world'), ('it', ' mondo')):
         for u in ['/', '/guide', '/options', '/generator', '/create', '/listing'] + ['/sheet?f=' + q(f) for f in sheets]:
             page('player', f'{w} {u}', player.get(u), language)
         # A few actions run and the log stays in one language. Every combination is in actions.py.
+        # The scene starts empty, so everybody who has a role in it is brought in.
+        roles = {t['key'] for t in s['types'] if t['role']}
+        for f in sheets:
+            kind = re.search(r'^type: "(.*)"', open(f'{d}/{f}').read(), re.M)
+            if kind and kind[1] in roles:
+                gm.post(command='scene.put', who=os.path.basename(f)[:-3])
         table = gm.get('/')
         forms = {html.unescape(m) for m in re.findall(r"data-form='(command=roll\.action[^']*)'", table)}
         targets = re.findall(r"name='target' value='(\d+)'", table)

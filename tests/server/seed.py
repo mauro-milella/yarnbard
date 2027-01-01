@@ -8,6 +8,7 @@ from common import *
 
 for w in ('D', 'D2', 'D3'):
     request('POST', '/action', gm, dict(command='world.new', name=w, from_='preset:3-ready-campaign', full='yes'))
+    start_fight(w, sys.argv[1] + '/' + w)
 S = state(sys.argv[1] + '/D3')
 a3 = S['players'][0]['token']
 S = state(sys.argv[1] + '/D')

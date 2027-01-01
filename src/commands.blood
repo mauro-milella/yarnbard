@@ -1291,7 +1291,10 @@ fn table(mut c: yarnbard.play.Change, who: yarnbard.model.Viewer, what: str, f: 
                 if c.g.players[i].id != id { continue }
                 c.what = "⸢Changed the player⸣ ${c.g.players[i].name}"
                 if what == "player.regenerate" { c.g.players[i].token = invite_token() }
-                else if what == "player.remove" { let _ = c.g.players.remove(i) ?? yarnbard.model.Player {} }
+                else if what == "player.remove" {
+                    let _ = c.g.players.remove(i) ?? yarnbard.model.Player {}
+                    yarnbard.inventory.leave(mut c.g, id)
+                }
                 else {
                     c.g.players[i].sheet = match c.m.find(value_of(f, "value")) {
                         .Some(e) => e.path_in_vault.clone(),
@@ -1336,7 +1339,9 @@ pub fn run_command(mut c: yarnbard.play.Change, who: yarnbard.model.Viewer, f: [
             build(mut c, what, f)?
             c.m = yarnbard.model.world(c.m.s, c.m.all_entities)
         },
-        "scene" => yarnbard.play.scene(mut c, what, f)?,
+        "scene" => { yarnbard.play.scene(mut c, what, f)?; yarnbard.board.place_all(mut c.g) },
+        "show" | "board" => { yarnbard.board.run(mut c, who, what, f)?; yarnbard.board.place_all(mut c.g) },
+        "inventory" => yarnbard.inventory.run(mut c, who, what, f)?,
         "sheet" => sheet(mut c, who, what, f)?,
         "roll" => match what {
             "roll.free" => yarnbard.play.free_roll(mut c, who, f)?,

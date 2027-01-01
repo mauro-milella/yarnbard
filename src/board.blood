@@ -1,0 +1,147 @@
+/// What the Game Master shows to everybody: a picture, a message and the shared grid.
+namespace yarnbard.board
+
+const SMALLEST: i64 = 4
+const LARGEST: i64 = 40
+const MOST_MARKERS: u64 = 60
+
+/// True when a piece other than `id` stands on this square.
+fn is_taken(g: yarnbard.model.Session, x: i64, y: i64, id: i64) -> bool {
+    for p in g.scene { if p.id != id && p.x == x && p.y == y { return true } }
+    for p in g.board.markers { if p.id != id && p.x == x && p.y == y { return true } }
+    false
+}
+
+fn is_inside(b: yarnbard.model.Board, x: i64, y: i64) -> bool { x >= 0 && y >= 0 && x < b.columns && y < b.rows }
+
+/// The first free square, searching by columns from the left or from the right.
+fn free_square(g: yarnbard.model.Session, from_right: bool) -> (i64, i64) {
+    for k in 0..g.board.columns {
+        let x: i64 = if from_right { g.board.columns - 1 - k } else { k }
+        for y in 0..g.board.rows { if !is_taken(g, x, y, 0) { return (x, y) } }
+    }
+    (0, 0)
+}
+
+/// Gives a square to every piece that has none, or that a smaller grid has left outside. Copies of an opponent start on
+/// the right and everybody else on the left.
+pub fn place_all(mut g: yarnbard.model.Session) {
+    if !g.board.is_open { return }
+    for i in 0..g.scene.len() {
+        if is_inside(g.board, g.scene[i].x, g.scene[i].y) { continue }
+        let (x, y) = free_square(g, g.scene[i].is_copy)
+        g.scene[i].x = x
+        g.scene[i].y = y
+    }
+    for i in 0..g.board.markers.len() {
+        if is_inside(g.board, g.board.markers[i].x, g.board.markers[i].y) { continue }
+        let (x, y) = free_square(g, false)
+        g.board.markers[i].x = x
+        g.board.markers[i].y = y
+    }
+}
+
+/// The name of a picture kept in the vault, checked before it is saved in the session.
+fn picture(c: yarnbard.play.Change, f: [(str, str)]) -> str needs { std.sys.Fs } fails { yarnbard.model.Rejected } {
+    let name: str = yarnbard.model.field(f, "image")
+    if name.is_empty() { return "" }
+    if name.contains("/")
+        || name.contains("\\")
+        || name.starts_with(".")
+        || !(std.sys.Fs.exists(std.path.join(c.vault, "Images/$name")) ?? false) {
+        yarnbard.model.refuse("⸢This picture is no longer in the folder of the world.⸣")?
+    }
+    name
+}
+
+/// Moves a piece. Players can only move their own character, on a grid they can see.
+fn move_piece(mut c: yarnbard.play.Change, who: yarnbard.model.Viewer, f: [(str, str)]) fails { yarnbard.model.Rejected } {
+    let id: i64 = yarnbard.model.parse_number(f, "id", 0, 0, std.i64.MAX)
+    let x: i64 = yarnbard.model.parse_number(f, "x", 0, 0, c.g.board.columns - 1)
+    let y: i64 = yarnbard.model.parse_number(f, "y", 0, 0, c.g.board.rows - 1)
+    if !c.g.board.is_open || (!who.gm() && !c.g.board.visible) { yarnbard.model.refuse("⸢The grid is closed.⸣")? }
+    for i in 0..c.g.scene.len() {
+        if c.g.scene[i].id != id { continue }
+        if !may_move(c.g.scene[i], who) { yarnbard.model.refuse("⸢You can only move your own character.⸣")? }
+        c.g.scene[i].x = x
+        c.g.scene[i].y = y
+        c.what = "⸢Moved {} on the grid⸱${c.g.scene[i].name}⸣"
+        return
+    }
+    if !who.gm() { yarnbard.model.refuse("⸢You can only move your own character.⸣")? }
+    for i in 0..c.g.board.markers.len() {
+        if c.g.board.markers[i].id != id { continue }
+        c.g.board.markers[i].x = x
+        c.g.board.markers[i].y = y
+        c.what = "⸢Moved {} on the grid⸱${c.g.board.markers[i].name}⸣"
+        return
+    }
+    yarnbard.model.refuse("⸢This piece is no longer on the grid.⸣")?
+}
+
+pub fn may_move(x: yarnbard.model.Combatant, who: yarnbard.model.Viewer) -> bool {
+    who.gm() || (who.role == "character" && !x.is_copy && !who.sheet.is_empty() && x.path_in_vault == who.sheet)
+}
+
+/// The commands that start with `show` and `board`.
+pub fn run(mut c: yarnbard.play.Change, who: yarnbard.model.Viewer, what: str, f: [(str, str)]) needs {
+    std.sys.Fs
+} fails {
+    yarnbard.model.Rejected
+} {
+    if what == "board.move" { move_piece(mut c, who, f)?; return }
+    if !who.gm() { yarnbard.model.refuse("⸢Only the Game Master can do this.⸣")? }
+    let id: i64 = yarnbard.model.parse_number(f, "id", 0, 0, std.i64.MAX)
+    match what {
+        "show.image" => {
+            let image: str = picture(c, f)?
+            if image.is_empty() { yarnbard.model.refuse("⸢Choose a picture.⸣")? }
+            c.g.shown = yarnbard.model.Shown { kind: "image", title: yarnbard.model.field(f, "title").trim(), image: image }
+            if yarnbard.model.field(f, "go") == "1" { c.where_to = "/?s=pictures" }
+            c.what = "⸢Showed a picture to the players⸣"
+        },
+        "show.text" => {
+            let text: str = yarnbard.model.field(f, "text").trim()
+            if text.is_empty() { yarnbard.model.refuse("⸢Write the message first.⸣")? }
+            if text.len() > 6000 { yarnbard.model.refuse("⸢This message is too long. Write it in a note and make the note visible.⸣")? }
+            c.g.shown = yarnbard.model.Shown { kind: "text", title: yarnbard.model.field(f, "title").trim(), text: text }
+            c.what = "⸢Showed a message to the players⸣"
+        },
+        "show.clear" => { c.g.shown = yarnbard.model.Shown {}; c.what = "⸢Stopped showing⸣" },
+        "board.open" => { c.g.board.is_open = true; c.what = "⸢Opened the grid⸣" },
+        "board.close" => { c.g.board.is_open = false; c.what = "⸢Put the grid away⸣" },
+        "board.visible" => {
+            c.g.board.visible = !c.g.board.visible
+            c.what = if c.g.board.visible { "⸢Showed the grid to the players⸣" } else { "⸢Hid the grid from the players⸣" }
+        },
+        "board.image" => { c.g.board.image = picture(c, f)?; c.what = "⸢Changed the background of the grid⸣" },
+        "board.size" => {
+            c.g.board.columns = yarnbard.model.parse_number(f, "columns", c.g.board.columns, SMALLEST, LARGEST)
+            c.g.board.rows = yarnbard.model.parse_number(f, "rows", c.g.board.rows, SMALLEST, LARGEST)
+            c.what = "⸢Changed the size of the grid⸣"
+        },
+        "board.marker" => {
+            let name: str = yarnbard.model.field(f, "name").trim()
+            if name.is_empty() { yarnbard.model.refuse("⸢Write what the piece stands for.⸣")? }
+            if c.g.board.markers.len() >= MOST_MARKERS { yarnbard.model.refuse("⸢There are already too many pieces on the grid.⸣")? }
+            c.g.board.markers.push(yarnbard.model.Marker {
+                id: c.g.next_id(),
+                name: name.clone(),
+                color: "ochre",
+                hidden: yarnbard.model.field(f, "hidden") == "on"
+            })
+            c.what = "⸢Added {} to the grid⸱${name}⸣"
+        },
+        "board.reveal" | "board.remove" => {
+            for i in 0..c.g.board.markers.len() {
+                if c.g.board.markers[i].id != id { continue }
+                c.what = "⸢Changed {} on the grid⸱${c.g.board.markers[i].name}⸣"
+                if what == "board.reveal" { c.g.board.markers[i].hidden = !c.g.board.markers[i].hidden }
+                else { let _ = c.g.board.markers.remove(i) ?? yarnbard.model.Marker {} }
+                return
+            }
+            yarnbard.model.refuse("⸢This piece is no longer on the grid.⸣")?
+        },
+        _ => yarnbard.model.refuse("⸢Unknown command.⸣")?,
+    }
+}

@@ -20,12 +20,12 @@ run() {
 
 if blood test > "$T/runs/unit.log" 2>&1; then echo "ok   unit"; else echo "FAIL unit"; touch "$T/runs/failed"; tail -30 "$T/runs/unit.log"; fi &
 port=8140
-for name in worlds regressions actions generator languages; do
+for name in worlds regressions actions generator languages table; do
   port=$((port + 1)); run "$name" $port empty python3 "tests/server/$name.py" "$T/runs/$name-worlds" &
 done
-run startup 8146 empty sh -c 'python3 tests/server/startup.py before && sh tests/serve.sh "$WORLDS" && python3 tests/server/startup.py after' &
+run startup 8149 empty sh -c 'python3 tests/server/startup.py before && sh tests/serve.sh "$WORLDS" && python3 tests/server/startup.py after' &
 port=8150
-for name in pages editing editing_conflicts notices generator; do
+for name in pages editing editing_conflicts notices generator shared_table; do
   port=$((port + 1)); run "browser-$name" $port seed node "tests/browser/$name.mjs" &
 done
 wait

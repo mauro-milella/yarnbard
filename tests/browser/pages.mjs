@@ -31,6 +31,7 @@ async function table() {
   check('the player sees it', (await text(a, '#tumble')).length > 0);
   await sleep(2600);
   check('it goes away', await g.js("document.getElementById('tumble').hidden"));
+  check('no false alarm about the server', !(await text(g, '#notices')), await text(g, '#notices'));
   // action with a target
   await g.js("document.querySelector('.fighter.of-turn .command > summary, .fighter .command > summary')?.click()");
   await sleep(200);
@@ -294,7 +295,9 @@ async function builder() {
   await sleep(1500);
   check(
     'world open',
-    (await g.js('location.pathname')) === '/' && (await text(g)).includes('Brenna'),
+    (await g.js('location.pathname')) === '/' &&
+      (await text(g)).includes('In the scene') &&
+      !(await count(g, '.fighter')),
     await g.js('location.href')
   );
   await g.photo('n_stories', true);

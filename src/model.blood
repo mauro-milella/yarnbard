@@ -84,8 +84,34 @@ pub struct Combatant {
     is_copy: bool = false,
     values: Vec<Entry> = [],
     init_score: i64 = 0,
-    conditions: Vec<Condition> = []
+    conditions: Vec<Condition> = [],
+    /// The square on the shared grid, or -1 before the piece is placed.
+    x: i64 = -1,
+    y: i64 = -1
 }
+/// What the Game Master is showing to everybody. `kind` is "image", "text" or empty.
+@derive(std.Json)
+pub struct Shown { kind: str = "", title: str = "", text: str = "", image: str = "" }
+/// A piece of the grid that is not in the scene, such as a door or a chest.
+@derive(std.Json)
+pub struct Marker { id: i64 = 0, name: str = "", color: str = "", hidden: bool = false, x: i64 = -1, y: i64 = -1 }
+/// The shared grid. Everybody in the scene has a piece on it.
+@derive(std.Json)
+pub struct Board {
+    is_open: bool = false,
+    visible: bool = true,
+    image: str = "",
+    columns: i64 = 16,
+    rows: i64 = 10,
+    markers: Vec<Marker> = []
+}
+
+/// One row of an inventory.
+@derive(std.Json)
+pub struct Thing { id: i64 = 0, name: str = "", amount: i64 = 1 }
+/// A list of things. `owner` is the id of a player, and zero means the whole group.
+@derive(std.Json)
+pub struct Inventory { id: i64 = 0, name: str = "", owner: i64 = 0, visible: bool = true, things: Vec<Thing> = [] }
 
 @derive(std.Json)
 pub struct Player { id: i64 = 0, name: str = "", token: str = "", sheet: str = "" }
@@ -106,6 +132,7 @@ pub struct ProgressClock { id: i64 = 0, name: str = "", filled: i64 = 0, section
 pub struct Session {
     screen_token: str = "", players: Vec<Player> = [], scene: Vec<Combatant> = [], turn: i64 = 0, round: i64 = 0,
     clocks: Vec<ProgressClock> = [], roll_log: Vec<LogLine> = [], last_id: i64 = 0,
+    shown: Shown = Shown {}, board: Board = Board {}, inventories: Vec<Inventory> = [],
 }
 
 /// A command the server turned down. Nothing has been written to disk when this is raised.

@@ -528,6 +528,18 @@ fn collect(
     }
 }
 
+/// The pictures of the vault, with the ones uploaded last at the beginning.
+pub fn images(vault: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for v in std.sys.Fs.list(std.path.join(vault, "Images")) ?? [] {
+        let n: str = std.text.ascii_lower_str(v.name)
+        if v.kind != .File || v.name.starts_with(".") || yarnbard.language.without_marks(v.name) != v.name { continue }
+        if n.ends_with(".png") || n.ends_with(".jpg") || n.ends_with(".jpeg") || n.ends_with(".webp") { out.push(v.name.clone()) }
+    }
+    out.sort_by({ (a: str, b: str) -> Ordering => b.cmp(a) })
+    if out.len() > 60 { out.slice(0, 60) } else { out }
+}
+
 /// All the sheets of the vault, sorted by name.
 pub fn all_entities(vault: str, s: yarnbard.model.GameSystem) -> Vec<yarnbard.model.Entity> needs { std.sys.Fs } {
     let out: Vec<yarnbard.model.Entity> = []

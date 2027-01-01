@@ -10,6 +10,8 @@ pub struct Page {
     path_in_vault: str = "/", q: Vec<(str, str)> = [], lang: str = "en", host: str = "", vault: str = "",
     /// The changes that can be undone, most recent first, and the one that can be redone. Only for the Game Master.
     recent: Vec<str> = [], after: str = "", version: i64 = 0,
+    /// The pictures kept in the vault, for the Game Master at the table.
+    images: Vec<str> = [],
     worlds: Vec<str> = [], open_world: str = "", last: str = "", suggestions: Vec<Suggestion> = [], guide: str = "",
 }
 fn Page.q_(p: Page, k: str) -> str { yarnbard.model.field(p.q, k) }
@@ -92,7 +94,7 @@ pub fn navigation(p: Page) -> html.Html {
     )
     html"<nav><a class='mark' href='/'>${p.m.s.name}</a><button type='button' class='search'
                 data-open='search'>⸢Search⸣ <kbd>⸢Ctrl K⸣</kbd></button><a class='button strong' href='/create'>⸢+ Create⸣</a><div
-        class='group-menu'>${menu_item(p, "/", "⸢At the table⸣", "table", "red", "")}$is_mine</div><div
+        class='group-menu'>${menu_item(p, "/", "⸢At the table⸣", "table", "red", "")}${only_if(p.path_in_vault == "/", table_menu(p))}$is_mine</div><div
         class='group-menu'>$entries</div>$build_page<div
         class='group-menu toolbar'>${
             only_if(gm, menu_item(p, "/worlds", "⸢My worlds⸣", "world", "green", ""))
@@ -206,7 +208,7 @@ fn roll_log(p: Page, limit: u64) -> html.Html {
             }</div></li>")
     }
     if r.len() == 0 {
-        return html"<p class='muted'>⸢Rolls and changes to the characters appear here during the game.⸣</p>"
+        return html"<p class='muted' id='log-empty'>⸢Rolls and changes to the characters appear here during the game.⸣</p>"
     }
     html"<ol class='log roll-log' id='log'>$r</ol>"
 }
@@ -718,49 +720,45 @@ fn combatant(p: Page, i: u64) -> html.Html {
             }
         }
     }
-    let gm = only_if(
+    let turns = only_if(
         p.who.gm(),
-        html"<div
-            class='row commands-gm'>${
-                only_if(!now, action("command=scene.touch&id=${x.id}", "⸢Take the turn now⸣", "small"))
-            }<label
+        html"<details class='others' id='others-${x.id}'><summary>⸢Initiative and conditions⸣</summary><div
+            class='row commands-gm'><label
             class='field n'><span>⸢Initiative⸣</span><input id='init-${x.id}' type='number'
                 data-field='command=scene.init&id=${x.id}'
-            value='${x.init_score}'></label>${
-                action("command=scene.remove&id=${x.id}", "⸢Leave the scene⸣", "small")
-            }</div><form
+            value='${x.init_score}'></label></div><form
             class='row condition' data-form='command=scene.state&id=${x.id}'><label class='field'><span>⸢Condition⸣</span><input
             name='name' required placeholder='⸢Poisoned⸣' autocomplete='off'></label><label class='field n'><span>⸢Turns⸣</span><input
             type='number' name='round' min='0' max='99' placeholder='∞'
-            title='⸢Leave empty if it lasts until you remove it⸣'></label><button>⸢Add⸣</button></form>"
+            title='⸢Leave empty if it lasts until you remove it⸣'></label><button>⸢Add⸣</button></form></details>"
     )
-    html"<li
-        class='fighter ${t.color}${
-            if now { " now" } else { "" }
+    let face = portrait(if can_read { e } else { yarnbard.model.Entity {} }, t.icon, t.color)
+    let head = html"<div class='fighter-head'>$face<div class='who'><b class='name'>${x.name}</b>$badges${highlights(p, e, can_read)}</div></div>"
+    let css_class: str = "${t.color}${if now { " now" } else { "" }}${if down { " down" } else { "" }}${if mine { " mine" } else { "" }}"
+    // Whoever cannot open anything gets a plain row, which does not promise more than it has.
+    if p.who.role == "screen" || (!can_read && !usable) {
+        return html"<li class='fighter $css_class' id='slot-${x.id}' data-role='${t.role}'>$head</li>"
+    }
+    // The row opens by itself when its turn comes, and players find their own character already open.
+    let ready: bool = usable && (now || mine)
+    html"<li class='fighter $css_class' id='slot-${x.id}' data-role='${t.role}'><details class='unfold' id='unfold-${x.id}'
+            data-ready='${if ready { "1" } else { "" }}'><summary>$head<span class='toggle'><span>⸢Open⸣</span><span>⸢Close⸣</span></span></summary><div class='fighter-body'>${
+            only_if(usable, actions(p, e, x.id))
         }${
-            if down { " down" } else { "" }
+            only_if(adjusters.len() > 0, html"<div class='adjusters'>$adjusters</div>")
+        }<div class='row fighter-tools'>${
+            only_if(can_read, html"<button type='button' data-side='sheet:${x.path_in_vault}'>⸢Read the sheet⸣</button>")
         }${
-            if mine { " mine" } else { "" }
-        }'
-        id='slot-${x.id}' data-role='${t.role}'><div
-        class='fighter-head'>${portrait(if can_read { e } else { yarnbard.model.Entity {} }, t.icon, t.color)}<div
-        class='who'>${
-            if can_read {
-                html"<button type='button' class='open name' data-side='sheet:${x.path_in_vault}'>${x.name}</button>"
-            } else {
-                html"<b class='name'>${x.name}</b>"
-            }
-        }$badges${
-            highlights(p, e, can_read)
-        }</div></div>${
-            only_if(usable && (now || p.g.round == 0 || !p.who.gm()), actions(p, e, x.id))
+            only_if(p.who.gm() && !now, action("command=scene.touch&id=${x.id}", "⸢Take the turn now⸣"))
         }${
+            only_if(p.who.gm(), action("command=scene.remove&id=${x.id}", "⸢Leave the scene⸣"))
+        }</div>${
             only_if(
-                usable,
-                html"<details class='others' id='others-${x.id}'><summary>⸢Values and other rolls⸣</summary><div
-                    class='adjusters'>$adjusters</div><div class='field-rolls'>$rolls</div>$gm</details>"
+                rolls.len() > 0,
+                html"<details class='others' id='rolls-${x.id}'><summary>⸢Other rolls⸣</summary><div
+                    class='field-rolls'>$rolls</div></details>"
             )
-        }</li>"
+        }$turns</div></details></li>"
 }
 
 /// What is still missing before playing, for those who start from an empty world. It disappears once everything is
@@ -923,49 +921,25 @@ pub fn home(p: Page) -> html.Html {
                 }
             }</p>"
     )
-    let clocks: Vec<html.Html> = []
-    for o in p.g.clocks {
-        if gm || o.visible {
-            clocks.push(html"<li class='${if o.visible { "" } else { "secret" }}'>${clock_card(o)}<div><b>${o.name}</b>${
-                    only_if(
-                        gm,
-                        html"<div
-                            class='row'>${action("command=clock.shift&id=${o.id}&delta=-1", "−", "step", "⸢Remove a segment⸣")}${action("command=clock.shift&id=${o.id}&delta=1", "+", "step", "⸢Fill a segment⸣")}</div><div
-                            class='row'>${
-                                action(
-                                    "command=clock.visible&id=${o.id}",
-                                    if o.visible { "⸢Hide⸣" } else { "⸢Show⸣" },
-                                    "small"
-                                )
-                            }${action("command=clock.remove&id=${o.id}", "⸢Delete⸣", "small")}</div>"
-                    )
-                }</div></li>")
-        }
+    let section: str = table_section(p)
+    let characters = html"$put$blank<ul class='battlefield'>$mine$c</ul>"
+    if p.who.role == "screen" {
+        // Nobody can click on the shared screen, so it holds everything together.
+        return html"$turn_bar<div class='table'><section class='scene red'>${shown(p)}${grid(p)}$characters</section><div
+            class='bench'>${clocks_panel(p)}<section class='frame'><h2><span>⸢Event stack⸣</span></h2>${roll_log(p, 8)}</section></div></div>"
     }
-    let new_clock = only_if(
-        gm,
-        html"<details class='others' id='new-clock'><summary>⸢New clock⸣</summary><form data-form='command=clock.new'><label
-            class='field'><span>⸢What it counts⸣</span><input name='name' required
-
-            placeholder='⸢The guards arrive⸣'></label><div class='row'><label class='field n'><span>⸢Segments⸣</span><input
-            type='number' name='sections' value='6' min='2' max='12'></label><label class='tick'><input
-            type='checkbox'
-                name='hidden'> ⸢Hidden⸣</label><button>⸢Add⸣</button></div></form></details>"
-    )
-    let time_left = only_if(
-        gm || clocks.len() > 0,
-        panel("⸢Clocks⸣", html"<ul class='clocks'>$clocks</ul>$new_clock", "ochre", "clock")
-    )
-    let start = only_if(gm && p.g.scene.len() == 0, first_steps(p))
-    html"$start$turn_bar<div class='table'><section class='scene red'><header
-        class='title'>${icon_svg("table", "large")}<div><h1>⸢In the scene⸣</h1></div></header>$put$blank<ul
-        class='battlefield'>$mine$c</ul></section><div
-        class='bench'>${only_if(p.who.role != "screen", dice_tray(p))}$time_left${
-            only_if(
-                p.who.role == "screen",
-                html"<section class='frame'><h2><span>⸢Event stack⸣</span></h2>${roll_log(p, 8)}</section>"
-            )
-        }</div></div>"
+    let start = only_if(gm && section.is_empty() && p.g.scene.len() == 0, first_steps(p))
+    let body = match section {
+        "grid" => html"$turn_bar${grid_section(p)}",
+        "log" => html"<section class='story'>${roll_log(p, 100)}</section>",
+        "clocks" => clocks_section(p),
+        "pictures" => pictures_section(p),
+        "inventory" => inventories(p),
+        _ => html"$turn_bar$characters"
+    }
+    html"$start<header class='title'>${icon_svg("table", "large")}<div><h1>⸢At the table⸣</h1></div></header>${table_tabs(p)}${
+            only_if(section != "pictures", now_showing(p))
+        }<div class='scene red' id='section-${if section.is_empty() { "scene" } else { section }}'>$body</div>"
 }
 
 /// The page for a TV or a projector, which nobody can click.
@@ -1068,7 +1042,16 @@ pub fn sheet(p: Page) -> html.Html {
     let img = only_if(
         writes,
         html"<label class='button small-b'>⸢Picture⸣<input type='file' accept='image/png,image/jpeg,image/webp'
-                data-upload='sheet' data-id='${e.path_in_vault}'></label>"
+                data-upload='sheet' data-id='${e.path_in_vault}'></label>${
+                only_if(
+                    p.who.gm() && !e.image.is_empty(),
+                    action(
+                        "command=show.image&go=1&image=${urlenc(e.image)}&title=${urlenc(if e.visible { e.name.clone() } else { "" })}",
+                        "⸢Show the picture to the players⸣",
+                        "small"
+                    )
+                )
+            }"
     )
     let name = if writes {
         html"<textarea rows='1'
@@ -1444,7 +1427,9 @@ pub fn side(p: Page) -> html.Html {
                 data-close='1'>⸢Close⸣</button>${
                 detail(p, d)
             }${
-                if p.path_in_vault == "/builder" { last_change(p) } else { hidden_undo(p) }
+                if p.path_in_vault == "/builder" { last_change(p) } else if p.path_in_vault == "/" {
+                    html"${dice_tray(p)}${table_story(p)}"
+                } else { hidden_undo(p) }
             }</div></aside>"
     }
     let history = html"<h2>⸢Event stack⸣</h2>${
@@ -1464,6 +1449,9 @@ pub fn side(p: Page) -> html.Html {
     }
     if p.path_in_vault == "/builder" {
         return html"<aside id='side'><div id='side-builder'>${advice(p)}${last_change(p)}</div></aside>"
+    }
+    if p.path_in_vault == "/" {
+        return html"<aside id='side'><div id='side-table'>${dice_tray(p)}${table_story(p)}</div></aside>"
     }
     html"<aside id='side'><div id='side-story'>$history</div></aside>"
 }

@@ -188,7 +188,7 @@
   const nameOf = (f) => (f || '').split('/').pop().replace(/\.md$/, '');
   const fieldSheet = (k) => one(`main [data-field^="command=sheet."][data-field$="field=${k}"]`);
   const damage = () => fieldSheet('damage') || fieldSheet(ITALIAN.damage);
-  const atTable = () => location.pathname === '/';
+  const atTable = () => location.pathname === '/' && !q('s');
   const insideSide = (d) => q('d').startsWith(d);
   const cardOf = (type) => one(`main .world:has([data-drag-type="${type}"])`);
   const typeToDelete = () => 'faction';
@@ -1119,7 +1119,7 @@
           ),
           go: '/',
           here: atTable,
-          el: () => one('#side'),
+          el: () => one('#story') || one('#side'),
         },
       ],
     ],

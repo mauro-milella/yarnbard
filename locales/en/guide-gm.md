@@ -73,13 +73,29 @@ If you want the button to appear only in certain cases, write a condition in the
 
 ## table | At the table
 
+The page is divided into sections, which you can reach from the top of the page or from the left column. They hold the characters in the scene, the shared grid, the event stack, the clocks, the pictures with the messages, and the inventories. The dice stay on the right in all of them.
+
+Each character in the scene is a row that opens and closes with a click. Inside you find the actions, the values to change and the button to read the whole sheet. The row of whoever has the turn opens by itself.
+
 To bring somebody into the scene, write their name and, if they are an opponent, choose how many copies you want. The **Initiative** button puts everyone in order in the bar at the top, and with **Next** you pass the turn to the next one.
 
-Opponents who run out of health are marked as down in front of everyone and their turn is skipped, while heroes keep theirs because they may still have something to roll. By opening "Values and other rolls" you can also add a condition, such as poisoned, and say how many turns it lasts.
+Opponents who run out of health are marked as down in front of everyone and their turn is skipped, while heroes keep theirs because they may still have something to roll. Under "Initiative and conditions" you can also add a condition, such as poisoned, and say how many turns it lasts.
 
 Advantage, disadvantage and the bonus only count for the next roll, then they go back to normal. The option "Only I can see it" stays on until you turn it off.
 
 Clocks show how close an event is, such as the arrival of the guards, and you can keep them hidden from the players.
+
+## maps | Showing things to the players
+
+In **Pictures and messages** you can show a picture or write a message. The players find it in the same section, and while they are in another section of the table a line at the top tells them that there is something to look at. It stays there until you press **Stop showing**.
+
+In **Shared grid** everybody in the scene has a piece, which you move by dragging it. Each player can move their own character. You can put a map under the grid, add pieces for doors and chests, and hide the grid while you prepare it.
+
+## backpack | Inventories
+
+An inventory is a list of things with their amounts, and it can belong to the whole group or to one player. Everybody reads all the lists, while each player changes only their own and the one of the group. You can change them all.
+
+If you hide the list of a player, only that player and you can see it. If you hide a list of the group only you can see it, which is useful for a treasure that nobody has found yet. When a thing has the same name as a sheet, a click on it opens the sheet.
 
 ## trials | Random generator
 

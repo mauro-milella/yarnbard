@@ -1,0 +1,143 @@
+/// The lists of things shared at the table, such as the inventory of the group or of one player.
+namespace yarnbard.inventory
+
+const MOST_LISTS: u64 = 40
+const MOST_THINGS: u64 = 200
+const MOST_COPIES: i64 = 1000000
+
+/// The name of the player who owns the list, or an empty string when it belongs to the whole group.
+pub fn owner_name(g: yarnbard.model.Session, l: yarnbard.model.Inventory) -> str {
+    for p in g.players { if p.id == l.owner && l.owner != 0 { return p.name.clone() } }
+    ""
+}
+
+fn is_mine(l: yarnbard.model.Inventory, who: yarnbard.model.Viewer) -> bool {
+    who.role == "character" && l.owner != 0 && l.owner == who.id
+}
+
+/// A private list is seen by its owner and by the Game Master only.
+pub fn can_see(l: yarnbard.model.Inventory, who: yarnbard.model.Viewer) -> bool {
+    who.gm() || is_mine(l, who) || (who.role == "character" && l.visible)
+}
+
+/// Players change their own lists and the ones of the group.
+pub fn can_change(l: yarnbard.model.Inventory, who: yarnbard.model.Viewer) -> bool {
+    who.gm() || is_mine(l, who) || (who.role == "character" && l.visible && l.owner == 0)
+}
+
+/// Players rename, hide and delete only the lists that belong to them.
+pub fn can_manage(l: yarnbard.model.Inventory, who: yarnbard.model.Viewer) -> bool { who.gm() || is_mine(l, who) }
+
+/// When a player leaves, their lists stay with the Game Master, hidden from the others.
+pub fn leave(mut g: yarnbard.model.Session, player: i64) {
+    for i in 0..g.inventories.len() {
+        if g.inventories[i].owner != player { continue }
+        g.inventories[i].owner = 0
+        g.inventories[i].visible = false
+    }
+}
+
+/// A name that is not empty and not too long.
+fn written_name(f: [(str, str)]) -> str fails { yarnbard.model.Rejected } {
+    let name: str = yarnbard.model.field(f, "name").trim()
+    if name.is_empty() { name = yarnbard.model.field(f, "value").trim() }
+    if name.is_empty() { yarnbard.model.refuse("⸢Write a name.⸣")? }
+    if name.len() > 160 { name = name[0..name.floor_char_boundary(160)].clone() }
+    name
+}
+
+fn add_list(mut c: yarnbard.play.Change, name: str, owner: i64, visible: bool) fails { yarnbard.model.Rejected } {
+    if c.g.inventories.len() >= MOST_LISTS { yarnbard.model.refuse("⸢There are already too many inventories.⸣")? }
+    c.g.inventories.push(yarnbard.model.Inventory { id: c.g.next_id(), name: name.clone(), owner: owner, visible: visible })
+}
+
+/// The commands that start with `inventory`. Players can send them too, so each one checks who is asking.
+pub fn run(mut c: yarnbard.play.Change, who: yarnbard.model.Viewer, what: str, f: [(str, str)]) fails {
+    yarnbard.model.Rejected
+} {
+    if what == "inventory.prepare" {
+        if !who.gm() { yarnbard.model.refuse("⸢Only the Game Master can do this.⸣")? }
+        add_list(mut c, c.say("Group inventory"), 0, true)?
+        let players = c.g.players.clone()
+        for p in players { add_list(mut c, c.say("{}'s inventory").replace("{}", p.name), p.id, true)? }
+        c.what = "⸢Created the inventories⸣"
+        return
+    }
+    if what == "inventory.new" {
+        let name: str = written_name(f)?
+        // Players always create a list of their own.
+        let owner: i64 = if who.gm() { yarnbard.model.parse_number(f, "owner", 0, 0, std.i64.MAX) } else { who.id }
+        if owner != 0 {
+            let found: bool = false
+            for p in c.g.players { if p.id == owner { found = true } }
+            if !found { yarnbard.model.refuse("⸢This player no longer exists.⸣")? }
+        }
+        add_list(mut c, name, owner, yarnbard.model.field(f, "hidden") != "on")?
+        c.what = "⸢Created the inventory \"{}\"⸱${name}⸣"
+        return
+    }
+    let id: i64 = yarnbard.model.parse_number(f, "id", 0, 0, std.i64.MAX)
+    for i in 0..c.g.inventories.len() {
+        if c.g.inventories[i].id != id || !can_see(c.g.inventories[i], who) { continue }
+        let list: str = c.g.inventories[i].name.clone()
+        let manages: bool = yarnbard.model.one_of(
+            ["inventory.rename", "inventory.visible", "inventory.delete"],
+            what
+        )
+        if (manages && !can_manage(c.g.inventories[i], who)) || !can_change(c.g.inventories[i], who) {
+            yarnbard.model.refuse("⸢This inventory belongs to somebody else.⸣")?
+        }
+        match what {
+            "inventory.rename" => c.g.inventories[i].name = written_name(f)?,
+            "inventory.visible" => c.g.inventories[i].visible = !c.g.inventories[i].visible,
+            "inventory.delete" => {
+                let _ = c.g.inventories.remove(i) ?? yarnbard.model.Inventory {}
+                c.what = "⸢Deleted the inventory \"{}\"⸱${list}⸣"
+                return
+            },
+            "inventory.add" => {
+                let name: str = written_name(f)?
+                if c.g.inventories[i].things.len() >= MOST_THINGS { yarnbard.model.refuse("⸢This inventory is full.⸣")? }
+                let amount: i64 = yarnbard.model.parse_number(f, "amount", 1, 1, MOST_COPIES)
+                let new_id: i64 = c.g.next_id()
+                let already: bool = false
+                // The same thing written twice adds up instead of making a second row.
+                for k in 0..c.g.inventories[i].things.len() {
+                    if already || c.g.inventories[i].things[k].name != name { continue }
+                    c.g.inventories[i].things[k].amount = yarnbard.model.clamp(
+                        c.g.inventories[i].things[k].amount + amount,
+                        0,
+                        MOST_COPIES
+                    )
+                    already = true
+                }
+                if !already {
+                    c.g.inventories[i].things.push(yarnbard.model.Thing { id: new_id, name: name, amount: amount })
+                }
+            },
+            _ => change_thing(mut c, i, what, f)?,
+        }
+        c.what = "⸢Changed the inventory \"{}\"⸱${list}⸣"
+        return
+    }
+    yarnbard.model.refuse("⸢The inventory no longer exists.⸣")?
+}
+
+/// Changes one row of the list in position `i`.
+fn change_thing(mut c: yarnbard.play.Change, i: u64, what: str, f: [(str, str)]) fails { yarnbard.model.Rejected } {
+    let thing: i64 = yarnbard.model.parse_number(f, "thing", 0, 0, std.i64.MAX)
+    for k in 0..c.g.inventories[i].things.len() {
+        if c.g.inventories[i].things[k].id != thing { continue }
+        match what {
+            "inventory.amount" => c.g.inventories[i].things[k].amount = yarnbard.model.clamp(
+                c.g.inventories[i].things[k].amount + yarnbard.model.parse_number(f, "delta", 0, -1000, 1000),
+                0,
+                MOST_COPIES
+            ),
+            "inventory.remove" => { let _ = c.g.inventories[i].things.remove(k) ?? yarnbard.model.Thing {} },
+            _ => yarnbard.model.refuse("⸢Unknown command.⸣")?,
+        }
+        return
+    }
+    yarnbard.model.refuse("⸢This is no longer in the inventory.⸣")?
+}
